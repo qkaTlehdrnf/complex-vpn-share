@@ -1,0 +1,147 @@
+#!/bin/bash
+# vpnshare - 맥북의 VPN(AHAspeed) + Tailscale 을 다른 기기에 공유
+set -u
+
+APP_DIR="$HOME/.local/share/vpnshare"
+LABEL="com.vpnshare.proxy"
+PLIST="$HOME/Library/LaunchAgents/$LABEL.plist"
+LOG="$HOME/Library/Logs/vpnshare.log"
+PORT_FILE="$APP_DIR/port"
+PORT="$(cat "$PORT_FILE" 2>/dev/null || echo 7899)"
+TS_CLI="/Applications/Tailscale.app/Contents/MacOS/Tailscale"
+command -v tailscale >/dev/null 2>&1 && TS_CLI="$(command -v tailscale)"
+BYPASS_ADD="100.64.0.0/10 100.100.100.100 *.ts.net"
+
+ok()   { printf '  \033[32m✔\033[0m %s\n' "$*"; }
+warn() { printf '  \033[33m!\033[0m %s\n' "$*"; }
+bad()  { printf '  \033[31m✘\033[0m %s\n' "$*"; }
+
+lan_ips() {
+  local i ip
+  for i in $(ifconfig -l); do
+    case "$i" in en*) ip="$(ipconfig getifaddr "$i" 2>/dev/null)"; [ -n "$ip" ] && echo "$ip";; esac
+  done
+}
+
+ts_ip() { [ -x "$TS_CLI" ] && "$TS_CLI" ip -4 2>/dev/null | head -n1; }
+
+running() { launchctl print "gui/$(id -u)/$LABEL" >/dev/null 2>&1; }
+
+cmd_start() {
+  launchctl bootout "gui/$(id -u)/$LABEL" >/dev/null 2>&1
+  launchctl bootstrap "gui/$(id -u)" "$PLIST" && echo "vpnshare 시작됨 (포트 $PORT)"
+}
+
+cmd_stop() {
+  launchctl bootout "gui/$(id -u)/$LABEL" >/dev/null 2>&1
+  echo "vpnshare 중지됨"
+}
+
+# 시스템 프록시 예외에 Tailscale 대역을 넣는다 (AHAspeed 프록시 모드에서 Tailscale 이 프록시로 새지 않게)
+cmd_tailscale_fix() {
+  local svc cur new item changed
+  networksetup -listallnetworkservices | tail -n +2 | grep -v '^\*' | while IFS= read -r svc; do
+    cur="$(networksetup -getproxybypassdomains "$svc" 2>/dev/null)"
+    case "$cur" in *"There aren't any"*|"") cur="";; esac
+    new="$cur"; changed=0
+    for item in $BYPASS_ADD; do
+      if ! printf '%s\n' "$cur" | grep -qxF "$item"; then
+        new="$(printf '%s\n%s' "$new" "$item")"; changed=1
+      fi
+    done
+    if [ "$changed" = 1 ]; then
+      # shellcheck disable=SC2046
+      set -f
+      IFS='
+'
+      if networksetup -setproxybypassdomains "$svc" $new >/dev/null 2>&1; then
+        ok "$svc: Tailscale 예외 추가"
+      else
+        warn "$svc: 권한 필요 → sudo vpnshare tailscale-fix 로 다시 실행"
+      fi
+      unset IFS
+      set +f
+    else
+      ok "$svc: 이미 설정됨"
+    fi
+  done
+}
+
+cmd_info() {
+  local ips ip
+  ips="$(lan_ips)"
+  echo
+  echo "━━━━━━━━ 다른 기기에서 이렇게 설정하세요 ━━━━━━━━"
+  if [ -z "$ips" ]; then
+    warn "맥북의 Wi-Fi IP 를 찾지 못했습니다. Wi-Fi 연결을 확인하세요."
+  else
+    for ip in $ips; do
+      echo "  프록시 서버:  $ip"
+      echo "  포트:        $PORT"
+      echo "  (자동 구성 URL: http://$ip:$PORT/proxy.pac)"
+    done
+  fi
+  echo
+  echo "  아이폰:   설정 → Wi-Fi → 연결된 Wi-Fi 의 (i) → 프록시 구성 → 수동"
+  echo "  안드로이드: Wi-Fi → 연결된 네트워크 설정(톱니) → 프록시 → 수동"
+  echo "  PC/맥:    네트워크 설정의 프록시에 같은 값 (HTTP/HTTPS/SOCKS5 모두 같은 포트)"
+  echo
+  echo "  ※ 맥북과 같은 Wi-Fi 에 연결돼 있어야 하고, 맥북에서 AHAspeed 가 켜져 있어야 합니다."
+  echo "  ※ 이 프록시를 통하면 Tailscale 주소(100.x.x.x, *.ts.net)에도 접속됩니다."
+  echo "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
+  echo
+}
+
+cmd_doctor() {
+  local code up iface
+  echo "[프록시]"
+  if running; then ok "vpnshare 실행 중 (포트 $PORT)"; else bad "vpnshare 꺼져 있음 → vpnshare start"; fi
+  curl -s -m 5 "http://127.0.0.1:$PORT/" 2>/dev/null | sed 's/^/    /'
+
+  echo "[VPN (AHAspeed)]"
+  up="$(scutil --proxy | awk '/HTTPSEnable : 1|HTTPEnable : 1|SOCKSEnable : 1|ProxyAutoConfigEnable : 1/{f=1} END{print f+0}')"
+  if [ "$up" = 1 ]; then ok "시스템 프록시 모드 감지"; else warn "시스템 프록시 없음 → TUN 모드이거나 AHAspeed 가 꺼져 있음"; fi
+  code="$(curl -s -o /dev/null -m 10 -w '%{http_code}' -x "http://127.0.0.1:$PORT" https://www.google.com/generate_204 2>/dev/null)"
+  if [ "$code" = 204 ]; then ok "프록시 경유 Google 접속 성공 → 공유 준비 완료"
+  else bad "프록시 경유 Google 접속 실패 (code=$code) → AHAspeed 가 연결돼 있는지 확인"; fi
+
+  echo "[Tailscale]"
+  if [ ! -x "$TS_CLI" ]; then bad "Tailscale 을 찾지 못함"
+  elif "$TS_CLI" status >/dev/null 2>&1; then
+    ok "Tailscale 연결됨 (내 IP: $(ts_ip))"
+    iface="$(route -n get 100.100.100.100 2>/dev/null | awk '/interface:/{print $2}')"
+    case "$iface" in utun*) ok "100.x 대역 경로: $iface";; *) warn "100.x 대역 경로가 이상함: ${iface:-없음}";; esac
+    if curl -s -o /dev/null -m 5 -x "http://127.0.0.1:$PORT" http://100.100.100.100/ 2>/dev/null; then
+      ok "프록시 경유 Tailscale 접속 성공"
+    else
+      warn "프록시 경유 Tailscale(100.100.100.100) 응답 없음"
+    fi
+  else
+    bad "Tailscale 이 꺼져 있거나 로그인 안 됨 → Tailscale 앱에서 연결"
+  fi
+  if [ "$up" = 1 ]; then
+    if scutil --proxy | grep -q '100.64.0.0/10'; then ok "프록시 예외에 Tailscale 대역 있음"
+    else warn "프록시 예외에 Tailscale 대역 없음 → vpnshare tailscale-fix"; fi
+  fi
+}
+
+cmd_uninstall() {
+  cmd_stop
+  mkdir -p "$HOME/.Trash/vpnshare-removed.$$"
+  mv "$PLIST" "$APP_DIR" "$HOME/.Trash/vpnshare-removed.$$/" 2>/dev/null
+  mv "$HOME/.local/bin/vpnshare" "$HOME/.Trash/vpnshare-removed.$$/" 2>/dev/null
+  echo "vpnshare 제거됨 (파일은 휴지통으로 이동)"
+}
+
+case "${1:-info}" in
+  start)   cmd_start ;;
+  stop)    cmd_stop ;;
+  restart) cmd_start ;;
+  status)  if running; then echo "실행 중 (포트 $PORT)"; else echo "꺼져 있음"; fi ;;
+  info)    cmd_info ;;
+  doctor)  cmd_doctor ;;
+  tailscale-fix) cmd_tailscale_fix ;;
+  logs)    tail -n "${2:-50}" "$LOG" ;;
+  uninstall) cmd_uninstall ;;
+  *) echo "사용법: vpnshare [info|start|stop|restart|status|doctor|tailscale-fix|logs|uninstall]" ;;
+esac

@@ -1,0 +1,47 @@
+# macOS: VPN + Tailscale 공유
+
+맥북에서 켜 둔 VPN(AHAspeed 등)과 Tailscale을 **같은 Wi-Fi의 다른 기기**(폰, 태블릿, 다른 PC)에 공유합니다.
+
+폰은 VPN 앱을 한 번에 하나만 켤 수 있고 핫스팟으로는 VPN이 공유되지 않습니다. 이 도구는 맥북에 작은 프록시를 띄워서, 다른 기기가 Wi-Fi 프록시 설정만으로 맥북의 VPN과 Tailscale을 함께 쓰게 해 줍니다.
+
+## 설치 (맥북 터미널에 복붙)
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/qkaTlehdrnf/complex-vpn-share/main/macos/install.sh | bash
+```
+
+설치가 끝나면 화면에 **프록시 서버 IP와 포트**가 나옵니다. 그 값을 다른 기기에 넣으면 끝입니다.
+
+- 아이폰: 설정 → Wi-Fi → 연결된 Wi-Fi의 (i) → 프록시 구성 → 수동 → 서버/포트 입력
+- 안드로이드: Wi-Fi → 연결된 네트워크 설정 → 프록시 → 수동 → 호스트/포트 입력
+- PC/맥: 네트워크 프록시 설정에 같은 값 (HTTP, HTTPS, SOCKS5 모두 같은 포트)
+
+맥에서 "들어오는 연결을 허용하겠습니까?" 창이 뜨면 허용을 누르세요.
+
+## 명령
+
+```bash
+vpnshare            # 다른 기기에 넣을 IP/포트 다시 보기
+vpnshare doctor     # VPN, Tailscale, 프록시 상태 점검
+vpnshare tailscale-fix   # Tailscale 대역을 시스템 프록시 예외에 다시 등록
+vpnshare stop       # 공유 끄기
+vpnshare start      # 공유 켜기
+vpnshare logs       # 접속 로그
+vpnshare uninstall  # 제거
+```
+
+## 동작 방식
+
+- 맥북의 7899 포트에서 HTTP 프록시와 SOCKS5를 함께 받습니다. 로그인 시 자동 실행됩니다.
+- 목적지가 Tailscale(`100.64.0.0/10`, `*.ts.net`)이나 사설 대역이면 맥북에서 직접 연결합니다.
+- 그 밖의 목적지는 AHAspeed가 시스템 프록시 모드면 그 프록시로 넘기고, TUN 모드면 그대로 내보냅니다(TUN이 VPN으로 보냄). 모드는 자동 감지합니다.
+- 설치 시 맥북의 시스템 프록시 예외 목록에 Tailscale 대역을 추가해, 맥북 자체에서도 두 가지가 충돌하지 않게 합니다.
+
+## 알아둘 점
+
+- 다른 기기는 맥북과 **같은 Wi-Fi**에 있어야 합니다. 기기 간 통신을 막는 Wi-Fi(일부 호텔, 공용망)에서는 안 됩니다.
+- 맥북 IP가 바뀌면(다른 Wi-Fi로 이동 등) `vpnshare`로 새 IP를 확인해 다시 넣어야 합니다.
+- Wi-Fi 프록시를 따르지 않는 일부 앱과 UDP 트래픽(일부 게임, 통화)은 공유되지 않습니다.
+- 사설 대역과 Tailscale 대역에서 온 접속만 받습니다. 공용 Wi-Fi에서 쓸 때는 인증을 거는 것을 권장합니다: `~/Library/LaunchAgents/com.vpnshare.proxy.plist`의 환경변수에 `VPNSHARE_AUTH`를 `아이디:비밀번호`로 추가한 뒤 `vpnshare restart`.
+- AHAspeed가 프록시 예외 목록을 덮어쓰면 `vpnshare tailscale-fix`를 다시 실행하세요.
+- 포트 변경: `curl ... | VPNSHARE_PORT=8888 bash`
