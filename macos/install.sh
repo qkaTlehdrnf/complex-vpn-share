@@ -6,6 +6,12 @@ set -eu
 
 REPO_RAW="${VPNSHARE_REPO_RAW:-https://raw.githubusercontent.com/qkaTlehdrnf/complex-vpn-share/main/macos}"
 PORT="${VPNSHARE_PORT:-7899}"
+# GitHub 원본이 안 되면 미러(jsDelivr)를 차례로 시도한다. 원본 주소를 직접 지정했으면 그것만 쓴다.
+if [ -n "${VPNSHARE_REPO_RAW:-}" ]; then
+  SOURCES="$REPO_RAW"
+else
+  SOURCES="$REPO_RAW https://cdn.jsdelivr.net/gh/qkaTlehdrnf/complex-vpn-share@main/macos https://fastly.jsdelivr.net/gh/qkaTlehdrnf/complex-vpn-share@main/macos"
+fi
 APP_DIR="$HOME/.local/share/vpnshare"
 BIN_DIR="$HOME/.local/bin"
 LABEL="com.vpnshare.proxy"
@@ -27,15 +33,34 @@ detect_proxy() {
     END { if (he && hh && hp) print "http://" hh ":" hp
           else if (e && h && p) print "http://" h ":" p
           else if (se && sh && sp) print "socks5h://" sh ":" sp }')"
+  # 자동 프록시 구성(PAC) 방식이면 PAC 파일 안의 프록시 주소를 꺼내 쓴다
+  if [ -z "$PROXY" ]; then
+    local pac hit
+    pac="$(scutil --proxy 2>/dev/null | awk '/ProxyAutoConfigEnable : 1/{e=1} /ProxyAutoConfigURLString/{u=$3} END{if(e)print u}')"
+    if [ -n "$pac" ]; then
+      hit="$(curl -s -m 3 --noproxy '*' "$pac" 2>/dev/null | grep -oE '(PROXY|SOCKS5?) +[A-Za-z0-9.-]+:[0-9]+' | head -n1)"
+      case "$hit" in
+        PROXY*) PROXY="http://${hit##* }" ;;
+        SOCKS*) PROXY="socks5h://${hit##* }" ;;
+      esac
+    fi
+  fi
   return 0
 }
 fetch() {
   if [ -n "$PROXY" ]; then curl -x "$PROXY" "$@"; else curl "$@"; fi
 }
+# 한 번의 연결로 네 파일을 모두 받는다 (연결 횟수를 줄여 불안정한 회선에서 실패를 줄임). $1=주소, $2=저장 폴더
+fetch_set() {
+  fetch -fsSL --fail-early --connect-timeout 10 -m 120 --retry 3 --retry-delay 1 \
+    "$1/VERSION" -o "$2/VERSION" "$1/install.sh" -o "$2/install.sh" \
+    "$1/proxy.py" -o "$2/proxy.py" "$1/vpnshare" -o "$2/vpnshare" \
+    && [ -s "$2/VERSION" ] && [ -s "$2/install.sh" ] && [ -s "$2/proxy.py" ] && [ -s "$2/vpnshare" ]
+}
 
-# 진행 막대:  [██████░░░░░░░░░░░░░░]  30%  (3/11) 설명
+# 진행 막대:  [██████░░░░░░░░░░░░░░]  30%  (3/8) 설명
 STEP=0
-TOTAL=11
+TOTAL=8
 progress() {
   STEP=$((STEP + 1))
   local width=20 filled i bar=""
@@ -65,12 +90,14 @@ fi
 # 2) 파일 내려받기
 mkdir -p "$APP_DIR" "$BIN_DIR" "$HOME/Library/LaunchAgents" "$HOME/Library/Logs"
 TMP="$(mktemp -d)"
-for f in VERSION install.sh proxy.py vpnshare; do
-  progress "내려받는 중: $f"
-  fetch -fsSL --connect-timeout 10 -m 60 "$REPO_RAW/$f" -o "$TMP/$f" \
-    || die "$f 다운로드 실패. GitHub 에 접속할 수 없습니다. VPN(AHAspeed)이 연결돼 있는지 확인하세요."
-  [ -s "$TMP/$f" ] || die "$f 가 비어 있습니다."
+progress "내려받는 중 (파일 4개)"
+GOT=""
+for src in $SOURCES; do
+  if fetch_set "$src" "$TMP"; then GOT="$src"; break; fi
+  echo "  ! 접속 실패: ${src%%/qkaTlehdrnf*} → 다른 경로로 다시 시도합니다"
 done
+[ -n "$GOT" ] || die "다운로드 실패. GitHub 과 미러 모두 접속할 수 없습니다. VPN(AHAspeed)이 연결돼 있는지 확인하고, 규칙 모드라면 잠시 전역(Global) 모드로 바꿔 다시 실행해 보세요."
+case "$GOT" in *jsdelivr*) echo "  미러(jsDelivr)에서 받았습니다. 최신 반영이 조금 늦을 수 있으니 나중에  vpnshare check  를 실행해 보세요." ;; esac
 progress "파일 검증 및 설치"
 bash -n "$TMP/vpnshare" || die "받은 vpnshare 파일이 손상됐습니다."
 "$PY" -c 'import sys; compile(open(sys.argv[1]).read(), "proxy.py", "exec")' "$TMP/proxy.py" || die "받은 proxy.py 파일이 손상됐습니다."
@@ -83,7 +110,7 @@ mv -f "$TMP/installed.sha" "$APP_DIR/installed.sha"
 mv -f "$TMP/vpnshare" "$BIN_DIR/vpnshare"
 chmod +x "$BIN_DIR/vpnshare"
 echo "$PORT" > "$APP_DIR/port"
-echo "$REPO_RAW" > "$APP_DIR/repo_raw"
+echo "${VPNSHARE_REPO_RAW:-}" > "$APP_DIR/repo_raw"
 : > "$APP_DIR/update-available"
 
 # 3) 로그인 시 자동 실행 (LaunchAgent)

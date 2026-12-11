@@ -12,7 +12,10 @@ TS_CLI="/Applications/Tailscale.app/Contents/MacOS/Tailscale"
 command -v tailscale >/dev/null 2>&1 && TS_CLI="$(command -v tailscale)"
 ULABEL="com.vpnshare.updatecheck"
 UPLIST="$HOME/Library/LaunchAgents/$ULABEL.plist"
-REPO_RAW="$(cat "$APP_DIR/repo_raw" 2>/dev/null || echo https://raw.githubusercontent.com/qkaTlehdrnf/complex-vpn-share/main/macos)"
+DEFAULT_RAW="https://raw.githubusercontent.com/qkaTlehdrnf/complex-vpn-share/main/macos"
+MIRROR_RAW="https://cdn.jsdelivr.net/gh/qkaTlehdrnf/complex-vpn-share@main/macos"
+CUSTOM_RAW="$(head -n1 "$APP_DIR/repo_raw" 2>/dev/null)"
+REPO_RAW="${CUSTOM_RAW:-$DEFAULT_RAW}"
 VERSION="$(head -n1 "$APP_DIR/VERSION" 2>/dev/null || echo '?')"
 FLAG="$APP_DIR/update-available"
 BYPASS_ADD="100.64.0.0/10 100.100.100.100 *.ts.net"
@@ -29,10 +32,29 @@ detect_proxy() {
     END { if (he && hh && hp) print "http://" hh ":" hp
           else if (e && h && p) print "http://" h ":" p
           else if (se && sh && sp) print "socks5h://" sh ":" sp }')"
+  # 자동 프록시 구성(PAC) 방식이면 PAC 파일 안의 프록시 주소를 꺼내 쓴다
+  if [ -z "$PROXY" ]; then
+    local pac hit
+    pac="$(scutil --proxy 2>/dev/null | awk '/ProxyAutoConfigEnable : 1/{e=1} /ProxyAutoConfigURLString/{u=$3} END{if(e)print u}')"
+    if [ -n "$pac" ]; then
+      hit="$(curl -s -m 3 --noproxy '*' "$pac" 2>/dev/null | grep -oE '(PROXY|SOCKS5?) +[A-Za-z0-9.-]+:[0-9]+' | head -n1)"
+      case "$hit" in
+        PROXY*) PROXY="http://${hit##* }" ;;
+        SOCKS*) PROXY="socks5h://${hit##* }" ;;
+      esac
+    fi
+  fi
   return 0
 }
 fetch() {
   if [ -n "$PROXY" ]; then curl -x "$PROXY" "$@"; else curl "$@"; fi
+}
+# 한 번의 연결로 네 파일을 모두 받는다 (연결 횟수를 줄여 불안정한 회선에서 실패를 줄임). $1=주소, $2=저장 폴더
+fetch_set() {
+  fetch -fsSL --fail-early --connect-timeout 10 -m 120 --retry 3 --retry-delay 1 \
+    "$1/VERSION" -o "$2/VERSION" "$1/install.sh" -o "$2/install.sh" \
+    "$1/proxy.py" -o "$2/proxy.py" "$1/vpnshare" -o "$2/vpnshare" \
+    && [ -s "$2/VERSION" ] && [ -s "$2/install.sh" ] && [ -s "$2/proxy.py" ] && [ -s "$2/vpnshare" ]
 }
 
 ok()   { printf '  \033[32m✔\033[0m %s\n' "$*"; }
@@ -150,12 +172,10 @@ cmd_doctor() {
 
 # GitHub 의 파일과 설치된 파일을 비교한다. 0=새 버전 있음(REMOTE_VER 설정), 1=최신, 2=확인 실패
 remote_check() {
-  local tmp f sha
+  local tmp sha
   tmp="$(mktemp -d)" || return 2
   detect_proxy
-  for f in VERSION install.sh proxy.py vpnshare; do
-    fetch -fsSL --connect-timeout 10 -m 30 "$REPO_RAW/$f" -o "$tmp/$f" 2>/dev/null || return 2
-  done
+  fetch_set "$REPO_RAW" "$tmp" 2>/dev/null || return 2
   sha="$(cat "$tmp/VERSION" "$tmp/install.sh" "$tmp/proxy.py" "$tmp/vpnshare" | shasum -a 256 | cut -d' ' -f1)"
   REMOTE_VER="$(head -n1 "$tmp/VERSION")"
   REMOTE_SHA="$sha"
@@ -197,7 +217,12 @@ cmd_update() {
     2) bad "업데이트 확인 실패 (GitHub 에 접속할 수 없음. VPN 확인)"; return 1 ;;
   esac
   echo "v$REMOTE_VER 내려받아 적용하는 중..."
-  fetch -fsSL --connect-timeout 10 -m 60 "$REPO_RAW/install.sh" | VPNSHARE_PORT="$PORT" VPNSHARE_REPO_RAW="$REPO_RAW" VPNSHARE_UPDATE_FROM="$VERSION" bash
+  local inst
+  inst="$(mktemp)" || return 1
+  fetch -fsSL --connect-timeout 10 -m 60 --retry 3 --retry-delay 1 "$REPO_RAW/install.sh" -o "$inst" \
+    || { [ -z "$CUSTOM_RAW" ] && fetch -fsSL --connect-timeout 10 -m 60 --retry 2 "$MIRROR_RAW/install.sh" -o "$inst"; } \
+    || { bad "설치 스크립트를 내려받지 못했습니다. VPN 확인 후 다시 시도하세요."; return 1; }
+  VPNSHARE_PORT="$PORT" VPNSHARE_REPO_RAW="$CUSTOM_RAW" VPNSHARE_UPDATE_FROM="$VERSION" bash "$inst"
 }
 
 update_banner() {

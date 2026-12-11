@@ -11,7 +11,7 @@
 ### macOS
 
 ```bash
-https_proxy=$(scutil --proxy | awk '/HTTPSEnable : 1/{e=1}/HTTPSProxy/{h=$3}/HTTPSPort/{p=$3}END{if(e&&h)print "http://"h":"p}') curl -fsSL --connect-timeout 10 https://raw.githubusercontent.com/qkaTlehdrnf/complex-vpn-share/main/macos/install.sh | bash
+https_proxy=$(scutil --proxy | awk '/HTTPSEnable : 1/{e=1}/HTTPSProxy/{h=$3}/HTTPSPort/{p=$3}END{if(e&&h)print "http://"h":"p}') curl -fsSL --connect-timeout 10 --retry 3 https://raw.githubusercontent.com/qkaTlehdrnf/complex-vpn-share/main/macos/install.sh | bash
 ```
 
 자세한 내용은 [macos/README.md](macos/README.md)를 보세요.

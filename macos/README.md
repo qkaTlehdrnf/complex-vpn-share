@@ -7,10 +7,12 @@
 ## 설치 (맥북 터미널에 복붙)
 
 ```bash
-https_proxy=$(scutil --proxy | awk '/HTTPSEnable : 1/{e=1}/HTTPSProxy/{h=$3}/HTTPSPort/{p=$3}END{if(e&&h)print "http://"h":"p}') curl -fsSL --connect-timeout 10 https://raw.githubusercontent.com/qkaTlehdrnf/complex-vpn-share/main/macos/install.sh | bash
+https_proxy=$(scutil --proxy | awk '/HTTPSEnable : 1/{e=1}/HTTPSProxy/{h=$3}/HTTPSPort/{p=$3}END{if(e&&h)print "http://"h":"p}') curl -fsSL --connect-timeout 10 --retry 3 https://raw.githubusercontent.com/qkaTlehdrnf/complex-vpn-share/main/macos/install.sh | bash
 ```
 
-명령 앞부분은 맥에 켜진 VPN의 프록시 주소를 찾아 curl에 알려 주는 부분입니다. 터미널의 curl은 맥의 시스템 프록시 설정을 따르지 않아서, 이게 없으면 중국에서는 GitHub 접속이 멈춘 것처럼 보입니다. VPN이 꺼져 있으면 10초 뒤 오류로 끝나니 VPN을 켜고 다시 실행하세요.
+명령 앞부분은 맥에 켜진 VPN의 프록시 주소를 찾아 curl에 알려 주는 부분입니다. 터미널의 curl은 맥의 시스템 프록시 설정을 따르지 않아서, 이게 없으면 중국에서는 GitHub 접속이 멈춘 것처럼 보입니다. VPN이 꺼져 있으면 오류로 끝나니 VPN을 켜고 다시 실행하세요.
+
+GitHub 접속이 불안정하면 자동으로 몇 번 다시 시도하고, 그래도 안 되면 미러(jsDelivr)에서 받습니다. 계속 실패하면 VPN을 규칙 모드에서 전역(Global) 모드로 잠시 바꿔 보세요.
 
 설치 중에는 진행 막대로 단계가 표시되고, 끝나면 화면에 **프록시 서버 IP와 포트**가 나옵니다. 그 값을 다른 기기에 넣으면 끝입니다.
 
