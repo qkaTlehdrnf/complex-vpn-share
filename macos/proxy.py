@@ -615,12 +615,34 @@ async def handle_http(first, cr, cw, peer):
     await relay(cr, cw, ur, uw)
 
 
+_awake = {"proc": None, "at": 0.0}
+NO_AWAKE_FILE = os.path.join(APP_DIR, "no_awake")
+
+
+def keep_awake():
+    """다른 기기가 쓰는 동안에는 맥이 저절로 잠들지 않게 한다 (화면은 꺼질 수 있고, 덮개를 닫으면 잠든다).
+    5분짜리 caffeinate 를 띄워 두고, 사용이 이어지면 4분마다 새로 띄운다. 사용이 멈추면 저절로 끝난다."""
+    now = time.time()
+    if now - _awake["at"] < 240 or os.path.exists(NO_AWAKE_FILE):
+        return
+    _awake["at"] = now
+    try:
+        if _awake["proc"] is not None:
+            _awake["proc"].poll()
+        _awake["proc"] = subprocess.Popen(["caffeinate", "-i", "-t", "300"],
+                                          stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    except Exception:
+        pass
+
+
 async def handle(cr, cw):
     peer = (cw.get_extra_info("peername") or ("?",))[0]
     try:
         if not client_allowed(peer):
             log(peer, "거부 (허용되지 않은 대역)")
             return
+        if not is_loopback(peer.split("%")[0]):
+            keep_awake()
         first = await asyncio.wait_for(cr.readexactly(1), 30)
         if first == b"\x05":
             await handle_socks(cr, cw, peer)

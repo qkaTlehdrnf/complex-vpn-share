@@ -52,7 +52,7 @@ public class MainActivity extends Activity {
 	private Store store;
 	private final Handler ui = new Handler(Looper.getMainLooper());
 
-	private TextView statusTitle, statusSub, message, versionText;
+	private TextView statusTitle, statusSub, message, versionText, logText;
 	private Button mainButton;
 	private LinearLayout listBox;
 
@@ -174,6 +174,18 @@ public class MainActivity extends Activity {
 			}
 		});
 		settings.addView(auto);
+		Switch again = new Switch(this);
+		again.setText("연결이 끊기면 자동으로 다시 연결 (직접 [연결 끊기]를 누르기 전까지)");
+		again.setTextSize(14);
+		again.setChecked(store.autoReconnect());
+		again.setPadding(0, dp(10), 0, dp(10));
+		again.setOnCheckedChangeListener(new CompoundButton.OnCheckedChangeListener() {
+			@Override
+			public void onCheckedChanged(CompoundButton b, boolean on) {
+				store.setAutoReconnect(on);
+			}
+		});
+		settings.addView(again);
 		versionText = dim("버전 v" + currentVersion(), 14);
 		settings.addView(versionText);
 		Button update = new Button(this);
@@ -186,6 +198,15 @@ public class MainActivity extends Activity {
 		});
 		settings.addView(update);
 		root.addView(settings);
+
+		// 최근 기록: 언제 왜 끊겼는지 보는 곳
+		LinearLayout logCard = card();
+		logCard.addView(text("최근 기록", 16, true));
+		logText = dim("", 12);
+		logText.setPadding(0, dp(8), 0, 0);
+		logText.setTextIsSelectable(true);
+		logCard.addView(logText);
+		root.addView(logCard);
 
 		setContentView(scroll);
 
@@ -290,14 +311,27 @@ public class MainActivity extends Activity {
 
 	private void refresh() {
 		final State s = State.live(this);
+		String log = Events.tail(this, 25);
+		logText.setText(log.isEmpty() ? "아직 기록이 없습니다." : log);
 		if (s != null) {
-			statusTitle.setText("연결됨");
-			statusTitle.setTextColor(0xFF2E9E6B);
-			statusSub.setText("'" + s.macName + "' 맥북을 통해 인터넷을 쓰는 중");
+			if ("wifi_lost".equals(s.health)) {
+				statusTitle.setText("Wi-Fi 를 기다리는 중");
+				statusTitle.setTextColor(0xFFD98A1F);
+				statusSub.setText("Wi-Fi 가 끊겼습니다. 30초 안에 돌아오면 끊지 않고 이어집니다.");
+			} else if ("mac_unreachable".equals(s.health)) {
+				statusTitle.setText("맥북이 답하지 않음");
+				statusTitle.setTextColor(0xFFD98A1F);
+				statusSub.setText("'" + s.macName + "' 맥북이 잠들었거나 다른 Wi-Fi 에 있습니다. 돌아오면 그대로 이어집니다.");
+			} else {
+				statusTitle.setText("연결됨");
+				statusTitle.setTextColor(0xFF2E9E6B);
+				statusSub.setText("'" + s.macName + "' 맥북을 통해 인터넷을 쓰는 중");
+			}
 			mainButton.setText("연결 끊기");
 			mainButton.setOnClickListener(new View.OnClickListener() {
 				@Override
 				public void onClick(View v) {
+					State.setWanted(MainActivity.this, null);
 					TProxyService.stop(MainActivity.this);
 					say("연결을 끊었습니다.");
 					ui.postDelayed(new Runnable() {
@@ -377,7 +411,19 @@ public class MainActivity extends Activity {
 
 	/** 등록돼 있고 인증까지 확인된 맥북이 있으면 연결할지 묻는다. 같은 맥북은 앱을 켠 동안 한 번만 묻는다. */
 	private void maybeAsk() {
-		if (!store.autoAsk() || busy || State.live(this) != null) return;
+		if (busy || State.live(this) != null) return;
+		// 쓰던 연결이 뜻하지 않게 끊겼던 경우: 묻지 않고 다시 연결한다
+		String want = store.autoReconnect() ? State.wanted(this) : "";
+		if (!want.isEmpty() && verified.contains(want)) {
+			Peer m = store.find(want);
+			if (m != null) {
+				asked.add(want);
+				say("끊겼던 연결을 다시 잇는 중…");
+				connect(m);
+				return;
+			}
+		}
+		if (!store.autoAsk()) return;
 		for (Discovery.Found f : found) {
 			if (!verified.contains(f.macId) || asked.contains(f.macId)) continue;
 			final Peer m = store.find(f.macId);
@@ -478,6 +524,7 @@ public class MainActivity extends Activity {
 					public void onClick(DialogInterface d, int w) {
 						store.remove(m.id);
 						verified.remove(m.id);
+						if (m.id.equals(State.wanted(MainActivity.this))) State.setWanted(MainActivity.this, null);
 						renderList();
 						Toast.makeText(MainActivity.this, "등록을 해제했습니다.", Toast.LENGTH_SHORT).show();
 					}
@@ -660,6 +707,7 @@ public class MainActivity extends Activity {
 
 	private void startVpn(Peer m) {
 		say("인증 완료. 연결하는 중…");
+		State.setWanted(this, m.id);
 		TProxyService.start(this, m, store.deviceId());
 		ui.postDelayed(new Runnable() {
 			@Override

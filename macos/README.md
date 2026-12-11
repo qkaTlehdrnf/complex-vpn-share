@@ -42,6 +42,7 @@ vpnshare tailscale-fix   # Tailscale 대역을 시스템 프록시 예외에 다
 vpnshare devices    # 등록된 기기(안드로이드 앱) 목록
 vpnshare unpair 1   # 기기 등록 해제 (번호나 이름)
 vpnshare lock on    # 등록된 기기만 쓰게 잠금 (끄기: lock off)
+vpnshare awake off  # 기기가 쓰는 동안 맥이 잠들지 않게 하는 기능 끄기 (기본: 켜짐)
 vpnshare check      # 지금 업데이트 확인
 vpnshare update     # 새 버전 적용 (설정은 그대로 유지)
 vpnshare version    # 현재 버전
@@ -72,6 +73,8 @@ vpnshare uninstall  # 제거
 - 설치 시 맥북의 시스템 프록시 예외 목록에 Tailscale 대역을 추가해, 맥북 자체에서도 두 가지가 충돌하지 않게 합니다.
 
 ## 알아둘 점
+
+- 맥북이 잠들면 다른 기기의 연결이 멈춥니다. 그래서 다른 기기가 공유를 쓰는 동안에는 맥북이 저절로 잠들지 않게 합니다(사용이 멈추면 5분 안에 풀림). 덮개를 닫으면 그래도 잠듭니다. 끄려면 `vpnshare awake off`.
 
 - 다른 기기는 맥북과 **같은 Wi-Fi**에 있어야 합니다. 기기 간 통신을 막는 Wi-Fi(일부 호텔, 공용망)에서는 안 됩니다.
 - 맥북 IP가 바뀌면(다른 Wi-Fi로 이동 등) `vpnshare`로 새 IP를 확인해 다시 넣어야 합니다.

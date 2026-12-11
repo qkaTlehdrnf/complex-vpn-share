@@ -23,17 +23,20 @@ class State {
 	String macId = "";
 	String macName = "";
 	String host = "";
+	/** ok | wifi_lost (Wi-Fi 가 잠깐 끊겨 기다리는 중) | mac_unreachable (맥북이 답하지 않음) */
+	String health = "ok";
 
 	private static File file(Context c) {
 		return new File(c.getFilesDir(), "state.json");
 	}
 
-	static void set(Context c, String macId, String macName, String host) {
+	static void set(Context c, String macId, String macName, String host, String health) {
 		try {
 			JSONObject o = new JSONObject();
 			o.put("mac_id", macId);
 			o.put("mac_name", macName);
 			o.put("host", host);
+			o.put("health", health);
 			try (FileOutputStream f = new FileOutputStream(file(c), false)) {
 				f.write(o.toString().getBytes(StandardCharsets.UTF_8));
 			}
@@ -59,6 +62,7 @@ class State {
 			s.macId = o.optString("mac_id");
 			s.macName = o.optString("mac_name");
 			s.host = o.optString("host");
+			s.health = o.optString("health", "ok");
 			return s;
 		} catch (Exception e) {
 			return null;
@@ -85,6 +89,39 @@ class State {
 			return null;
 		}
 		return s;
+	}
+
+	// ---- "연결을 원함" 표시: 사용자가 연결한 뒤 직접 끊기 전까지 남는다.
+	//      뜻하지 않게 끊겼을 때(Wi-Fi 끊김, 프로세스 종료) 자동으로 다시 연결할지 판단하는 데 쓴다.
+
+	private static File wantFile(Context c) {
+		return new File(c.getFilesDir(), "want.txt");
+	}
+
+	static void setWanted(Context c, String macId) {
+		try {
+			if (macId == null || macId.isEmpty()) {
+				//noinspection ResultOfMethodCallIgnored
+				wantFile(c).delete();
+			} else {
+				try (FileOutputStream f = new FileOutputStream(wantFile(c), false)) {
+					f.write(macId.getBytes(StandardCharsets.UTF_8));
+				}
+			}
+		} catch (Exception e) {
+			// 자동 재연결 판단용일 뿐이라 실패해도 연결에는 영향 없음
+		}
+	}
+
+	/** 다시 연결하고 싶은 맥북의 ID. 없으면 빈 문자열. */
+	static String wanted(Context c) {
+		try {
+			File f = wantFile(c);
+			if (!f.exists()) return "";
+			return new String(Files.readAllBytes(f.toPath()), StandardCharsets.UTF_8).trim();
+		} catch (Exception e) {
+			return "";
+		}
 	}
 
 	private static void announce(Context c) {

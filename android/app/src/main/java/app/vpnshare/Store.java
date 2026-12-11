@@ -46,6 +46,9 @@ class Store {
 	boolean autoAsk() { return p.getBoolean("auto_ask", true); }
 	void setAutoAsk(boolean v) { p.edit().putBoolean("auto_ask", v).apply(); }
 
+	boolean autoReconnect() { return p.getBoolean("auto_reconnect", true); }
+	void setAutoReconnect(boolean v) { p.edit().putBoolean("auto_reconnect", v).apply(); }
+
 	String lastVersion() { return p.getString("last_version", ""); }
 	void setLastVersion(String v) { p.edit().putString("last_version", v).apply(); }
 

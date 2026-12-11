@@ -11,6 +11,7 @@ import android.net.ConnectivityManager;
 import android.net.Network;
 import android.net.NetworkCapabilities;
 import android.net.NetworkRequest;
+import android.net.VpnService;
 import android.os.Build;
 
 import java.util.List;
@@ -57,7 +58,8 @@ public class NetReceiver extends BroadcastReceiver {
 
 		final Context app = context.getApplicationContext();
 		final Store store = new Store(app);
-		if (!store.autoAsk() || store.macs().isEmpty() || State.live(app) != null) return;
+		final boolean reconnect = store.autoReconnect() && !State.wanted(app).isEmpty();
+		if ((!store.autoAsk() && !reconnect) || store.macs().isEmpty() || State.live(app) != null) return;
 
 		final PendingResult pending = goAsync();
 		new Thread(new Runnable() {
@@ -88,21 +90,37 @@ public class NetReceiver extends BroadcastReceiver {
 			m.port = f.port;
 			if (!f.macName.isEmpty()) m.name = f.macName;
 			// 2) 맥북 인증 확인 (등록해 둔 그 맥북이 맞는지)
+			String challenge;
 			try {
-				Api.verifyMac(wifi, m, store.deviceId());
+				challenge = Api.verifyMac(wifi, m, store.deviceId());
 			} catch (Exception e) {
 				continue;
 			}
 			store.save(m);
+			// 3) 쓰던 연결이 뜻하지 않게 끊겼던 경우: 묻지 않고 다시 연결한다
+			boolean wanted = store.autoReconnect() && m.id.equals(State.wanted(c));
+			if (wanted) {
+				try {
+					Api.proveDevice(wifi, m, store.deviceId(), challenge);
+					if (VpnService.prepare(c) == null) {
+						TProxyService.start(c, m, store.deviceId());
+						Events.add(c, "Wi-Fi 에 다시 연결됨 → 자동으로 다시 연결 시도");
+						return;
+					}
+				} catch (Exception e) {
+					Events.add(c, "자동 재연결을 시작하지 못함 → 알림으로 물어봄");
+				}
+			}
+			if (!wanted && !store.autoAsk()) return;
 			long now = System.currentTimeMillis();
-			if (now - store.lastPrompt(m.id) < PROMPT_GAP_MS) return;
+			if (!wanted && now - store.lastPrompt(m.id) < PROMPT_GAP_MS) return;
 			store.setLastPrompt(m.id, now);
-			ask(c, m);
+			ask(c, m, wanted);
 			return;
 		}
 	}
 
-	private static void ask(Context c, Peer m) {
+	private static void ask(Context c, Peer m, boolean again) {
 		NotificationManager nm = (NotificationManager) c.getSystemService(Context.NOTIFICATION_SERVICE);
 		if (nm == null) return;
 		nm.createNotificationChannel(new NotificationChannel(CHANNEL, "연결 제안", NotificationManager.IMPORTANCE_HIGH));
@@ -112,8 +130,8 @@ public class NetReceiver extends BroadcastReceiver {
 		PendingIntent pi = PendingIntent.getActivity(c, 20, open,
 				PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
 		Notification n = new Notification.Builder(c, CHANNEL)
-				.setContentTitle("'" + m.name + "' VPN 공유에 연결할까요?")
-				.setContentText("같은 Wi-Fi 에서 찾았고 인증도 확인했습니다. 누르면 연결합니다.")
+				.setContentTitle(again ? "'" + m.name + "' VPN 공유가 끊겼습니다" : "'" + m.name + "' VPN 공유에 연결할까요?")
+				.setContentText(again ? "눌러서 다시 연결합니다." : "같은 Wi-Fi 에서 찾았고 인증도 확인했습니다. 누르면 연결합니다.")
 				.setSmallIcon(R.drawable.ic_stat)
 				.setContentIntent(pi)
 				.setAutoCancel(true)

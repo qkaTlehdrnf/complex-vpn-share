@@ -317,6 +317,15 @@ cmd_lock() {
   esac
 }
 
+# 다른 기기가 쓰는 동안 맥이 잠들지 않게 하는 기능 켜기/끄기
+cmd_awake() {
+  case "${1:-}" in
+    on)  mv "$APP_DIR/no_awake" "$HOME/.Trash/vpnshare-no_awake.$$" 2>/dev/null; echo "켜짐: 다른 기기가 공유를 쓰는 동안 맥이 저절로 잠들지 않습니다. (덮개를 닫으면 잠듭니다)" ;;
+    off) : > "$APP_DIR/no_awake"; echo "꺼짐: 맥이 평소대로 잠듭니다. 잠들면 다른 기기의 연결이 멈춥니다." ;;
+    *)   if [ -e "$APP_DIR/no_awake" ]; then echo "현재: 꺼짐"; else echo "현재: 켜짐"; fi; echo "사용법: vpnshare awake on|off" ;;
+  esac
+}
+
 cmd_uninstall() {
   cmd_stop
   launchctl bootout "gui/$(id -u)/$ULABEL" >/dev/null 2>&1
@@ -341,8 +350,9 @@ case "${1:-info}" in
   devices) cmd_devices ;;
   unpair)  cmd_unpair "${2:-}" ;;
   lock)    cmd_lock "${2:-}" ;;
+  awake)   cmd_awake "${2:-}" ;;
   tailscale-fix) cmd_tailscale_fix ;;
   logs)    tail -n "${2:-50}" "$LOG" ;;
   uninstall) cmd_uninstall ;;
-  *) echo "사용법: vpnshare [info|start|stop|restart|status|doctor|devices|unpair|lock|check|update|version|tailscale-fix|logs|uninstall]" ;;
+  *) echo "사용법: vpnshare [info|start|stop|restart|status|doctor|devices|unpair|lock|awake|check|update|version|tailscale-fix|logs|uninstall]" ;;
 esac
