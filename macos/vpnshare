@@ -50,7 +50,7 @@ detect_proxy() {
     local svc out h p cand
     while IFS= read -r svc; do
       [ -n "$svc" ] || continue
-      out="$(networksetup -getsecurewebproxy "$svc" 2>/dev/null)"
+      out="$(networksetup -getsecurewebproxy "$svc" 2>/dev/null || true)"
       case "$out" in *"Enabled: Yes"*) ;; *) continue ;; esac
       h="$(printf '%s\n' "$out" | awk '/^Server:/{print $2}')"
       p="$(printf '%s\n' "$out" | awk '/^Port:/{print $2}')"
@@ -59,7 +59,7 @@ detect_proxy() {
 $(networksetup -listallnetworkservices 2>/dev/null | tail -n +2 | sed 's/^\*//')
 EOF_SVC
     if [ -z "$PROXY" ]; then
-      cand="$(head -n1 "$HOME/.local/share/vpnshare/last_upstream" 2>/dev/null)"
+      cand="$(head -n1 "$HOME/.local/share/vpnshare/last_upstream" 2>/dev/null || true)"
       h="${cand#*://}"; p="${h##*:}"; h="${h%:*}"
       if [ -n "$cand" ] && port_open "$h" "$p"; then PROXY="$cand"; fi
     fi
