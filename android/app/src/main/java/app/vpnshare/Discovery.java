@@ -89,6 +89,16 @@ class Discovery {
 		return out;
 	}
 
+	/** 진단용: 이 폰의 Wi-Fi 주소와 대역. 예: 172.20.3.7/22 */
+	static String describe(Context c, Network wifi) {
+		StringBuilder sb = new StringBuilder();
+		for (LinkAddress la : ipv4(c, wifi)) {
+			if (sb.length() > 0) sb.append(", ");
+			sb.append(la.getAddress().getHostAddress()).append("/").append(la.getPrefixLength());
+		}
+		return sb.length() == 0 ? "알 수 없음" : sb.toString();
+	}
+
 	private static int toInt(byte[] a) {
 		return ((a[0] & 0xff) << 24) | ((a[1] & 0xff) << 16) | ((a[2] & 0xff) << 8) | (a[3] & 0xff);
 	}
@@ -200,13 +210,15 @@ class Discovery {
 		}
 		if (!found.isEmpty()) return new ArrayList<>(found);
 		// 2) 방송에 답이 없으면 주소를 하나씩 확인한다
-		ExecutorService pool = Executors.newFixedThreadPool(64);
-		for (final String host : candidates(c, wifi)) {
+		// 한꺼번에 많은 주소를 두드리면 폰이 상대를 찾는(ARP) 데 시간이 걸려서, 접속 제한 시간을 넉넉히 준다
+		List<String> hosts = candidates(c, wifi);
+		ExecutorService pool = Executors.newFixedThreadPool(hosts.size() > 300 ? 128 : 64);
+		for (final String host : hosts) {
 			for (final int port : ports) {
 				pool.execute(new Runnable() {
 					@Override
 					public void run() {
-						Found f = probe(wifi, host, port, 400);
+						Found f = probe(wifi, host, port, 1000);
 						if (f != null && seen.add(f.macId)) found.add(f);
 					}
 				});
@@ -214,7 +226,7 @@ class Discovery {
 		}
 		pool.shutdown();
 		try {
-			pool.awaitTermination(12, TimeUnit.SECONDS);
+			pool.awaitTermination(15, TimeUnit.SECONDS);
 		} catch (InterruptedException e) {
 			Thread.currentThread().interrupt();
 		}
