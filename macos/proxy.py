@@ -113,7 +113,65 @@ def _detect_upstream():
         res = _from_pac(kv["ProxyAutoConfigURLString"])
     if res and res[2] == PORT and is_loopback(res[1]):
         return None  # 자기 자신을 가리키면 무시
-    return res
+    if res:
+        _save_last(res)
+        return res
+    # Tailscale 같은 다른 VPN 이 연결되면 맥의 "현재" 시스템 프록시가 비어 보인다.
+    # 그럴 때는 네트워크 서비스별 설정과 마지막으로 쓰던 주소를 확인해, 실제로 열려 있으면 쓴다.
+    for cand in _from_services() + _load_last():
+        if not (cand[2] == PORT and is_loopback(cand[1])) and _listening(cand[1], cand[2]):
+            return cand
+    return None
+
+
+LAST_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "last_upstream")
+
+
+def _save_last(res):
+    try:
+        line = "%s://%s:%d" % res
+        if not os.path.exists(LAST_FILE) or open(LAST_FILE).read().strip() != line:
+            with open(LAST_FILE, "w") as f:
+                f.write(line + "\n")
+    except Exception:
+        pass
+
+
+def _load_last():
+    try:
+        r = _parse_url(open(LAST_FILE).read().strip())
+        return [r] if r else []
+    except Exception:
+        return []
+
+
+def _listening(host, port):
+    import socket
+    try:
+        socket.create_connection((host, port), timeout=0.5).close()
+        return True
+    except Exception:
+        return False
+
+
+def _from_services():
+    found = []
+    try:
+        out = subprocess.run(["networksetup", "-listallnetworkservices"],
+                             capture_output=True, text=True, timeout=3).stdout
+        for svc in [l.lstrip("*").strip() for l in out.splitlines()[1:] if l.strip()]:
+            for flag, scheme in (("-getsecurewebproxy", "http"), ("-getwebproxy", "http"),
+                                 ("-getsocksfirewallproxy", "socks5")):
+                o = subprocess.run(["networksetup", flag, svc], capture_output=True, text=True, timeout=3).stdout
+                kv = dict(re.findall(r"^(\w[\w ]*):\s*(\S+)\s*$", o, re.M))
+                if kv.get("Enabled") == "Yes" and kv.get("Server") and kv.get("Port", "0") != "0":
+                    cand = (scheme, kv["Server"], int(kv["Port"]))
+                    if cand not in found:
+                        found.append(cand)
+                    break
+    except Exception:
+        pass
+    return found
 
 
 def is_loopback(host):
@@ -124,7 +182,7 @@ def is_loopback(host):
 def get_upstream():
     global _up_cache
     now = time.time()
-    if now - _up_cache[0] > 5:
+    if now - _up_cache[0] > (5 if _up_cache[1] else 10):
         _up_cache = (now, _detect_upstream())
     return _up_cache[1]
 

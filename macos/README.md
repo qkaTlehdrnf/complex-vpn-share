@@ -67,5 +67,6 @@ vpnshare uninstall  # 제거
 - 맥북 IP가 바뀌면(다른 Wi-Fi로 이동 등) `vpnshare`로 새 IP를 확인해 다시 넣어야 합니다.
 - Wi-Fi 프록시를 따르지 않는 일부 앱과 UDP 트래픽(일부 게임, 통화)은 공유되지 않습니다.
 - 사설 대역과 Tailscale 대역에서 온 접속만 받습니다. 공용 Wi-Fi에서 쓸 때는 인증을 거는 것을 권장합니다: `~/Library/LaunchAgents/com.vpnshare.proxy.plist`의 환경변수에 `VPNSHARE_AUTH`를 `아이디:비밀번호`로 추가한 뒤 `vpnshare restart`.
+- Tailscale을 연결하면 맥의 시스템 프록시 설정이 비어 보여서, 설치 명령이 VPN 프록시를 찾지 못할 수 있습니다. **처음 설치할 때는 Tailscale을 잠시 끄고** 실행하세요. 설치 후에는 마지막으로 쓰던 VPN 프록시 주소를 기억해 두므로 Tailscale을 켜도 공유와 업데이트가 동작합니다.
 - AHAspeed가 프록시 예외 목록을 덮어쓰면 `vpnshare tailscale-fix`를 다시 실행하세요.
 - 포트 변경: 설치 명령 끝의 `| bash`를 `| VPNSHARE_PORT=8888 bash`로 바꿉니다.

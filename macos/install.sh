@@ -45,7 +45,31 @@ detect_proxy() {
       esac
     fi
   fi
+  # Tailscale 같은 다른 VPN 이 연결돼 있으면 위 결과가 비어 보인다.
+  # 네트워크 서비스별 설정과 마지막으로 쓰던 주소를 확인해, 실제로 열려 있으면 쓴다.
+  if [ -z "$PROXY" ]; then
+    local svc out h p cand
+    while IFS= read -r svc; do
+      [ -n "$svc" ] || continue
+      out="$(networksetup -getsecurewebproxy "$svc" 2>/dev/null)"
+      case "$out" in *"Enabled: Yes"*) ;; *) continue ;; esac
+      h="$(printf '%s\n' "$out" | awk '/^Server:/{print $2}')"
+      p="$(printf '%s\n' "$out" | awk '/^Port:/{print $2}')"
+      if [ -n "$h" ] && [ -n "$p" ] && [ "$p" != 0 ] && port_open "$h" "$p"; then PROXY="http://$h:$p"; break; fi
+    done <<EOF_SVC
+$(networksetup -listallnetworkservices 2>/dev/null | tail -n +2 | sed 's/^\*//')
+EOF_SVC
+    if [ -z "$PROXY" ]; then
+      cand="$(head -n1 "$HOME/.local/share/vpnshare/last_upstream" 2>/dev/null)"
+      h="${cand#*://}"; p="${h##*:}"; h="${h%:*}"
+      if [ -n "$cand" ] && port_open "$h" "$p"; then PROXY="$cand"; fi
+    fi
+  fi
   return 0
+}
+# 내 컴퓨터(로컬)의 포트가 열려 있는지만 확인한다. 다른 주소는 확인 없이 통과시킨다.
+port_open() {
+  case "$1" in 127.*|localhost) (exec 3<>"/dev/tcp/$1/$2") 2>/dev/null ;; *) return 0 ;; esac
 }
 fetch() {
   if [ -n "$PROXY" ]; then curl -x "$PROXY" "$@"; else curl "$@"; fi

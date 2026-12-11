@@ -44,7 +44,31 @@ detect_proxy() {
       esac
     fi
   fi
+  # Tailscale 같은 다른 VPN 이 연결돼 있으면 위 결과가 비어 보인다.
+  # 네트워크 서비스별 설정과 마지막으로 쓰던 주소를 확인해, 실제로 열려 있으면 쓴다.
+  if [ -z "$PROXY" ]; then
+    local svc out h p cand
+    while IFS= read -r svc; do
+      [ -n "$svc" ] || continue
+      out="$(networksetup -getsecurewebproxy "$svc" 2>/dev/null)"
+      case "$out" in *"Enabled: Yes"*) ;; *) continue ;; esac
+      h="$(printf '%s\n' "$out" | awk '/^Server:/{print $2}')"
+      p="$(printf '%s\n' "$out" | awk '/^Port:/{print $2}')"
+      if [ -n "$h" ] && [ -n "$p" ] && [ "$p" != 0 ] && port_open "$h" "$p"; then PROXY="http://$h:$p"; break; fi
+    done <<EOF_SVC
+$(networksetup -listallnetworkservices 2>/dev/null | tail -n +2 | sed 's/^\*//')
+EOF_SVC
+    if [ -z "$PROXY" ]; then
+      cand="$(head -n1 "$HOME/.local/share/vpnshare/last_upstream" 2>/dev/null)"
+      h="${cand#*://}"; p="${h##*:}"; h="${h%:*}"
+      if [ -n "$cand" ] && port_open "$h" "$p"; then PROXY="$cand"; fi
+    fi
+  fi
   return 0
+}
+# 내 컴퓨터(로컬)의 포트가 열려 있는지만 확인한다. 다른 주소는 확인 없이 통과시킨다.
+port_open() {
+  case "$1" in 127.*|localhost) (exec 3<>"/dev/tcp/$1/$2") 2>/dev/null ;; *) return 0 ;; esac
 }
 fetch() {
   if [ -n "$PROXY" ]; then curl -x "$PROXY" "$@"; else curl "$@"; fi
@@ -145,7 +169,12 @@ cmd_doctor() {
 
   echo "[VPN (AHAspeed)]"
   up="$(scutil --proxy | awk '/HTTPSEnable : 1|HTTPEnable : 1|SOCKSEnable : 1|ProxyAutoConfigEnable : 1/{f=1} END{print f+0}')"
-  if [ "$up" = 1 ]; then ok "시스템 프록시 모드 감지"; else warn "시스템 프록시 없음 → TUN 모드이거나 AHAspeed 가 꺼져 있음"; fi
+  detect_proxy
+  if [ "$up" = 1 ]; then ok "시스템 프록시 모드 감지"
+  elif [ -n "$PROXY" ]; then
+    ok "VPN 프록시 찾음: $PROXY"
+    warn "맥의 현재 시스템 프록시는 비어 있음 (Tailscale 연결 중이면 흔함). 공유는 위 주소로 동작하지만, 맥 자체의 브라우저는 VPN 을 못 탈 수 있음"
+  else warn "시스템 프록시 없음 → TUN 모드이거나 AHAspeed 가 꺼져 있음"; fi
   code="$(curl -s -o /dev/null -m 10 -w '%{http_code}' -x "http://127.0.0.1:$PORT" https://www.google.com/generate_204 2>/dev/null)"
   if [ "$code" = 204 ]; then ok "프록시 경유 Google 접속 성공 → 공유 준비 완료"
   else bad "프록시 경유 Google 접속 실패 (code=$code) → AHAspeed 가 연결돼 있는지 확인"; fi
