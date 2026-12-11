@@ -1,0 +1,57 @@
+name: Android APK
+
+# android/ 가 바뀌어 main 에 올라오면 APK 를 만들고, android/VERSION 의 버전으로 릴리스에 올린다.
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'android/**'
+      - '.github/workflows/android.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: APK 빌드
+        working-directory: android
+        run: |
+          set -o pipefail
+          NDK="$(ls "$ANDROID_HOME/ndk" 2>/dev/null | sort -V | tail -n1)"
+          echo "사용할 NDK: ${NDK:-AGP 기본값}"
+          ./gradlew --no-daemon ${NDK:+-PndkVersion=$NDK} assembleRelease 2>&1 | tee build.log
+          cp app/build/outputs/apk/release/*.apk vpnshare-android.apk
+          ls -la vpnshare-android.apk
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: vpnshare-android
+          path: android/vpnshare-android.apk
+          if-no-files-found: error
+
+      - name: 릴리스에 올리기
+        working-directory: android
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          V="$(cat VERSION)"
+          TAG="android-v$V"
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" vpnshare-android.apk --clobber
+          else
+            gh release create "$TAG" vpnshare-android.apk --latest \
+              --title "VPN Share 안드로이드 v$V" \
+              --notes "vpnshare-android.apk 를 받아 설치하세요. 설치와 사용법은 android/README.md 에 있습니다."
+          fi

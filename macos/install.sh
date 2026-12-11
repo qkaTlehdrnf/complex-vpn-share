@@ -145,6 +145,7 @@ mv -f "$TMP/installed.sha" "$APP_DIR/installed.sha"
 mv -f "$TMP/vpnshare" "$BIN_DIR/vpnshare"
 chmod +x "$BIN_DIR/vpnshare"
 echo "$PORT" > "$APP_DIR/port"
+echo "$PY" > "$APP_DIR/python"
 echo "${VPNSHARE_REPO_RAW:-}" > "$APP_DIR/repo_raw"
 : > "$APP_DIR/update-available"
 

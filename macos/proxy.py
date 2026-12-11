@@ -9,9 +9,14 @@
 """
 import asyncio
 import base64
+import hashlib
+import hmac
 import ipaddress
+import json
 import os
 import re
+import secrets
+import socket
 import subprocess
 import sys
 import time
@@ -23,6 +28,12 @@ AUTH = os.environ.get("VPNSHARE_AUTH", "")  # "user:pass" 를 주면 HTTP 프록
 UPSTREAM_OVERRIDE = os.environ.get("VPNSHARE_UPSTREAM", "")  # http://h:p | socks5://h:p | direct
 NO_DIRECT = os.environ.get("VPNSHARE_NO_DIRECT", "") == "1"  # 테스트용
 CONNECT_TIMEOUT = 15
+
+APP_DIR = os.path.dirname(os.path.abspath(__file__))
+PAIR_FILE = os.path.join(APP_DIR, "paired.json")   # 등록(페어링)된 기기와 토큰
+ID_FILE = os.path.join(APP_DIR, "mac_id")
+LOCK_FILE = os.path.join(APP_DIR, "lock")          # 이 파일이 있으면 등록된 기기만 프록시 사용 가능
+OSASCRIPT = os.environ.get("VPNSHARE_OSASCRIPT", "osascript")
 
 DIRECT_NETS = [ipaddress.ip_network(n) for n in (
     "100.64.0.0/10", "fd7a:115c:a1e0::/48",          # Tailscale
@@ -124,7 +135,7 @@ def _detect_upstream():
     return None
 
 
-LAST_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "last_upstream")
+LAST_FILE = os.path.join(APP_DIR, "last_upstream")
 
 
 def _save_last(res):
@@ -146,7 +157,6 @@ def _load_last():
 
 
 def _listening(host, port):
-    import socket
     try:
         socket.create_connection((host, port), timeout=0.5).close()
         return True
@@ -185,6 +195,191 @@ def get_upstream():
     if now - _up_cache[0] > (5 if _up_cache[1] else 10):
         _up_cache = (now, _detect_upstream())
     return _up_cache[1]
+
+
+# ---------------------------------------------------------------- 기기 등록(페어링)과 상호 인증
+# 등록:  폰이 6자리 코드를 보내면 맥 화면에 확인 창을 띄우고, 사람이 허용해야 토큰을 발급한다.
+# 인증:  hello 에서 맥이 HMAC(토큰, "mac:"+폰의 nonce) 로 자신을 증명하고 challenge 를 준다.
+#        connect 에서 폰이 HMAC(토큰, "dev:"+challenge) 로 자신을 증명한다. 토큰 자체는 오가지 않는다.
+# 사용:  SOCKS5 사용자 이름/비밀번호 = 기기 ID/토큰.
+_challenges = {}
+_notified = {}
+_pair_busy = False
+
+
+def app_version():
+    try:
+        return open(os.path.join(APP_DIR, "VERSION")).readline().strip()
+    except Exception:
+        return "?"
+
+
+def mac_id():
+    try:
+        v = open(ID_FILE).read().strip()
+        if v:
+            return v
+    except Exception:
+        pass
+    v = secrets.token_hex(8)
+    try:
+        with open(ID_FILE, "w") as f:
+            f.write(v + "\n")
+    except Exception:
+        pass
+    return v
+
+
+_name_cache = None
+
+
+def mac_name():
+    global _name_cache
+    if _name_cache is None:
+        try:
+            _name_cache = subprocess.run(["scutil", "--get", "ComputerName"], capture_output=True,
+                                         text=True, timeout=3).stdout.strip()
+        except Exception:
+            _name_cache = ""
+        _name_cache = _name_cache or socket.gethostname()
+    return _name_cache
+
+
+def load_paired():
+    try:
+        with open(PAIR_FILE) as f:
+            d = json.load(f)
+        return d if isinstance(d, dict) else {}
+    except Exception:
+        return {}
+
+
+def save_paired(d):
+    tmp = PAIR_FILE + ".tmp"
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, "w") as f:
+        json.dump(d, f, ensure_ascii=False, indent=1)
+    os.replace(tmp, PAIR_FILE)
+
+
+def locked():
+    return os.path.exists(LOCK_FILE)
+
+
+def check_device(dev_id, token):
+    ent = load_paired().get(dev_id or "")
+    return bool(ent) and hmac.compare_digest(str(ent.get("token", "")), token or "")
+
+
+def _mac(token, msg):
+    return hmac.new(token.encode(), msg.encode(), hashlib.sha256).hexdigest()
+
+
+def _clean_id(v):
+    v = str(v or "")
+    return v if re.fullmatch(r"[A-Za-z0-9_-]{8,64}", v) else ""
+
+
+def _clean_name(v):
+    v = re.sub(r"[\x00-\x1f\"\\]", "", str(v or "")).strip()[:40]
+    return v or "이름 없는 기기"
+
+
+async def _osascript(script_lines, arg, timeout):
+    args = [OSASCRIPT]
+    for line in script_lines:
+        args += ["-e", line]
+    args.append(arg)
+    try:
+        proc = await asyncio.create_subprocess_exec(*args, stdout=asyncio.subprocess.PIPE,
+                                                    stderr=asyncio.subprocess.DEVNULL)
+        out, _ = await asyncio.wait_for(proc.communicate(), timeout)
+        return out.decode("utf-8", "replace")
+    except Exception:
+        return ""
+
+
+async def notify(msg):
+    await _osascript(["on run argv", 'display notification (item 1 of argv) with title "vpnshare"', "end run"], msg, 10)
+
+
+async def ask_allow(msg):
+    """맥 화면에 허용/거부 창을 띄운다. 'allow' | 'deny' | 'timeout'"""
+    out = await _osascript([
+        "on run argv",
+        'display dialog (item 1 of argv) with title "vpnshare 기기 등록" buttons {"거부", "허용"} '
+        'default button "거부" cancel button "거부" giving up after 60',
+        "end run"], msg, 75)
+    if "gave up:true" in out:
+        return "timeout"
+    return "allow" if "button returned:허용" in out else "deny"
+
+
+async def api_pair(body, peer):
+    global _pair_busy
+    try:
+        d = json.loads(body.decode("utf-8"))
+    except Exception:
+        return {"ok": False, "reason": "bad_request"}
+    dev_id, name = _clean_id(d.get("device_id")), _clean_name(d.get("device_name"))
+    code = re.sub(r"\D", "", str(d.get("code", "")))
+    if not dev_id or len(code) != 6:
+        return {"ok": False, "reason": "bad_request"}
+    if _pair_busy:
+        return {"ok": False, "reason": "busy"}
+    _pair_busy = True
+    try:
+        log(peer, "등록 요청:", name)
+        asyncio.ensure_future(notify("'%s' 기기가 등록을 요청했습니다. 확인 창을 봐 주세요." % name))
+        ans = await ask_allow("'%s' (%s) 기기가 이 맥의 VPN 공유에 등록하려고 합니다.\n\n"
+                              "폰 화면에 보이는 코드가  %s %s  와 같으면 [허용]을 누르세요.\n"
+                              "직접 요청한 것이 아니면 [거부]를 누르세요." % (name, peer, code[:3], code[3:]))
+    finally:
+        _pair_busy = False
+    if ans != "allow":
+        log(peer, "등록", "시간 초과" if ans == "timeout" else "거부", name)
+        return {"ok": False, "reason": "timeout" if ans == "timeout" else "denied"}
+    token = secrets.token_hex(32)
+    paired = load_paired()
+    paired[dev_id] = {"name": name, "token": token, "paired_at": time.strftime("%Y-%m-%d %H:%M:%S")}
+    save_paired(paired)
+    log(peer, "등록 완료:", name)
+    return {"ok": True, "token": token, "mac_id": mac_id(), "mac_name": mac_name()}
+
+
+def api_hello(query):
+    q = dict(p.split("=", 1) for p in query.split("&") if "=" in p)
+    dev_id, nonce = _clean_id(q.get("device")), q.get("nonce", "")
+    ent = load_paired().get(dev_id)
+    if not ent or not re.fullmatch(r"[0-9a-f]{16,64}", nonce):
+        return {"ok": False, "reason": "unpaired", "mac_id": mac_id(), "mac_name": mac_name()}
+    challenge = secrets.token_hex(16)
+    now = time.time()
+    for k in [k for k, v in _challenges.items() if v[1] < now]:
+        del _challenges[k]
+    _challenges[dev_id] = (challenge, now + 60)
+    return {"ok": True, "mac_id": mac_id(), "mac_name": mac_name(),
+            "proof": _mac(ent["token"], "mac:" + nonce), "challenge": challenge}
+
+
+async def api_connect(body, peer):
+    try:
+        d = json.loads(body.decode("utf-8"))
+    except Exception:
+        return {"ok": False, "reason": "bad_request"}
+    dev_id = _clean_id(d.get("device_id"))
+    ent = load_paired().get(dev_id)
+    ch = _challenges.pop(dev_id, None)
+    if not ent or not ch or ch[1] < time.time():
+        return {"ok": False, "reason": "unpaired" if not ent else "expired"}
+    if not hmac.compare_digest(_mac(ent["token"], "dev:" + ch[0]), str(d.get("proof", ""))):
+        log(peer, "인증 실패:", ent.get("name"))
+        return {"ok": False, "reason": "auth_failed"}
+    log(peer, "인증 성공, 연결:", ent.get("name"))
+    if time.time() - _notified.get(dev_id, 0) > 60:
+        _notified[dev_id] = time.time()
+        asyncio.ensure_future(notify("'%s' 기기가 VPN 공유에 연결했습니다." % ent.get("name")))
+    return {"ok": True, "mac_id": mac_id(), "mac_name": mac_name()}
 
 
 # ---------------------------------------------------------------- 연결
@@ -265,11 +460,26 @@ def http_reply(cw, code, reason, body=b"", ctype="text/plain; charset=utf-8", ex
 async def handle_socks(cr, cw, peer):
     nmethods = (await cr.readexactly(1))[0]
     methods = await cr.readexactly(nmethods)
-    if AUTH or 0 not in methods:
+    if 2 in methods and not AUTH:
+        # 등록된 기기: 사용자 이름 = 기기 ID, 비밀번호 = 토큰
+        cw.write(b"\x05\x02")
+        await cw.drain()
+        if (await cr.readexactly(1))[0] != 1:
+            return
+        user = (await cr.readexactly((await cr.readexactly(1))[0])).decode("utf-8", "replace")
+        pw = (await cr.readexactly((await cr.readexactly(1))[0])).decode("utf-8", "replace")
+        if not check_device(user, pw):
+            log(peer, "SOCKS 인증 실패")
+            cw.write(b"\x01\x01")
+            return
+        cw.write(b"\x01\x00")
+        await cw.drain()
+    elif AUTH or 0 not in methods or locked():
         cw.write(b"\x05\xff")
         return
-    cw.write(b"\x05\x00")
-    await cw.drain()
+    else:
+        cw.write(b"\x05\x00")
+        await cw.drain()
     ver, cmd, _, atyp = await cr.readexactly(4)
     if atyp == 1:
         host = str(ipaddress.IPv4Address(await cr.readexactly(4)))
@@ -295,17 +505,37 @@ async def handle_socks(cr, cw, peer):
     await relay(cr, cw, ur, uw)
 
 
-def local_page(cw, path, host_header):
+def send_json(cw, obj, code=200):
+    http_reply(cw, code, "OK" if code == 200 else "Error",
+               json.dumps(obj, ensure_ascii=False).encode("utf-8"), "application/json; charset=utf-8")
+
+
+async def local_page(cw, method, path, host_header, body, peer):
     me = host_header or ("127.0.0.1:%d" % PORT)
     if ":" not in me.rsplit("]", 1)[-1]:
         me += ":%d" % PORT
+    route, _, query = path.partition("?")
+    if route == "/vpnshare.json":
+        send_json(cw, {"app": "vpnshare", "version": app_version(), "mac_id": mac_id(),
+                       "mac_name": mac_name(), "port": PORT, "lock": locked()})
+        return
+    if route == "/vpnshare/hello":
+        send_json(cw, api_hello(query))
+        return
+    if route == "/vpnshare/pair" and method == "POST":
+        send_json(cw, await api_pair(body, peer))
+        return
+    if route == "/vpnshare/connect" and method == "POST":
+        send_json(cw, await api_connect(body, peer))
+        return
     if path.startswith("/proxy.pac"):
         body = ('function FindProxyForURL(url, host) { return "PROXY %s; DIRECT"; }\n' % me).encode()
         http_reply(cw, 200, "OK", body, "application/x-ns-proxy-autoconfig")
         return
     up = get_upstream()
     mode = "%s://%s:%d (프록시 모드)" % up if up else "직접 연결 (TUN 모드이거나 VPN 꺼짐)"
-    body = ("vpnshare 동작 중\n프록시 주소: %s\nVPN 경로: %s\nPAC: http://%s/proxy.pac\n" % (me, mode, me)).encode()
+    body = ("vpnshare 동작 중 (v%s)\n프록시 주소: %s\nVPN 경로: %s\nPAC: http://%s/proxy.pac\n등록된 기기: %d대%s\n"
+            % (app_version(), me, mode, me, len(load_paired()), " (등록된 기기만 허용)" if locked() else "")).encode()
     http_reply(cw, 200, "OK", body)
 
 
@@ -321,12 +551,28 @@ async def handle_http(first, cr, cw, peer):
     hget = lambda name: next((v.strip() for k, v in headers if k.strip().lower() == name), "")
 
     if target.startswith("/"):
-        local_page(cw, target, hget("host"))
+        body = b""
+        try:
+            n = min(int(hget("content-length") or 0), 65536)
+        except ValueError:
+            n = 0
+        if n > 0:
+            body = await asyncio.wait_for(cr.readexactly(n), 15)
+        await local_page(cw, method.upper(), target, hget("host"), body, peer)
         return
 
-    if AUTH:
-        want = "Basic " + base64.b64encode(AUTH.encode()).decode()
-        if hget("proxy-authorization") != want:
+    if AUTH or locked():
+        got = hget("proxy-authorization")
+        okay = False
+        if AUTH:
+            okay = got == "Basic " + base64.b64encode(AUTH.encode()).decode()
+        if not okay and got.startswith("Basic "):
+            try:
+                u, _, pw = base64.b64decode(got[6:]).decode("utf-8").partition(":")
+                okay = check_device(u, pw)
+            except Exception:
+                okay = False
+        if not okay:
             http_reply(cw, 407, "Proxy Authentication Required",
                        extra='Proxy-Authenticate: Basic realm="vpnshare"\r\n')
             return

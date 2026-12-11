@@ -6,7 +6,14 @@
 
 | 폴더 | 공유하는 기기 | VPN 조합 | 방식 | 상태 |
 |---|---|---|---|---|
+| [`android/`](android/) | (받는 쪽) 안드로이드 폰 | 맥북 vpnshare의 공유를 폰 전체에 적용 | 앱: 자동 찾기, 상호 인증, VPN 서비스 | 사용 가능 (v0.1) |
 | [`macos/`](macos/) | macOS | 시스템 프록시 또는 TUN 방식 VPN(AHAspeed, Clash 계열 등) + Tailscale | LAN 프록시 (HTTP/SOCKS5) | 사용 가능 |
+
+### 안드로이드 폰 (맥북 공유에 자동 연결)
+
+폰에서 받아 설치: https://github.com/qkaTlehdrnf/complex-vpn-share/releases/latest/download/vpnshare-android.apk
+
+자세한 내용은 [android/README.md](android/README.md)를 보세요.
 
 ### macOS
 

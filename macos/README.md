@@ -16,8 +16,9 @@ GitHub 접속이 불안정하면 자동으로 몇 번 다시 시도하고, 그�
 
 설치 중에는 진행 막대로 단계가 표시되고, 끝나면 화면에 **프록시 서버 IP와 포트**가 나옵니다. 그 값을 다른 기기에 넣으면 끝입니다.
 
+- 안드로이드: [VPN Share 앱](../android/)을 쓰면 수동 설정 없이 자동으로 찾아 연결합니다.
 - 아이폰: 설정 → Wi-Fi → 연결된 Wi-Fi의 (i) → 프록시 구성 → 수동 → 서버/포트 입력
-- 안드로이드: Wi-Fi → 연결된 네트워크 설정 → 프록시 → 수동 → 호스트/포트 입력
+- 안드로이드(수동): Wi-Fi → 연결된 네트워크 설정 → 프록시 → 수동 → 호스트/포트 입력
 - PC/맥: 네트워크 프록시 설정에 같은 값 (HTTP, HTTPS, SOCKS5 모두 같은 포트)
 
 맥에서 "들어오는 연결을 허용하겠습니까?" 창이 뜨면 허용을 누르세요.
@@ -38,6 +39,9 @@ Tailscale 없이 VPN 공유만 써도 됩니다. Tailscale이 꺼져 있으면 �
 vpnshare            # 다른 기기에 넣을 IP/포트 다시 보기
 vpnshare doctor     # VPN, Tailscale, 프록시 상태 점검
 vpnshare tailscale-fix   # Tailscale 대역을 시스템 프록시 예외에 다시 등록
+vpnshare devices    # 등록된 기기(안드로이드 앱) 목록
+vpnshare unpair 1   # 기기 등록 해제 (번호나 이름)
+vpnshare lock on    # 등록된 기기만 쓰게 잠금 (끄기: lock off)
 vpnshare check      # 지금 업데이트 확인
 vpnshare update     # 새 버전 적용 (설정은 그대로 유지)
 vpnshare version    # 현재 버전
@@ -46,6 +50,12 @@ vpnshare start      # 공유 켜기
 vpnshare logs       # 접속 로그
 vpnshare uninstall  # 제거
 ```
+
+## 기기 등록과 인증 (안드로이드 앱)
+
+- 앱에서 [등록]을 누르면 맥북 화면에 확인 창이 뜹니다. 폰에 보이는 6자리 코드와 같으면 [허용]을 누르세요. 직접 요청한 것이 아니면 [거부]를 누르세요.
+- 등록된 기기는 연결할 때마다 서로 인증하고, 연결되면 맥북에 알림이 뜹니다.
+- 기본값은 잠금 꺼짐이라, 같은 Wi-Fi의 기기는 수동 프록시 설정으로도 쓸 수 있습니다(아이폰 등). `vpnshare lock on`을 켜면 등록된 기기만 쓸 수 있습니다.
 
 ## 업데이트
 

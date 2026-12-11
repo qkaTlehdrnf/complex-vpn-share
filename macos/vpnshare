@@ -151,8 +151,10 @@ cmd_info() {
     done
   fi
   echo
+  echo "  안드로이드: 앱으로 자동 연결 → https://github.com/qkaTlehdrnf/complex-vpn-share/releases/latest/download/vpnshare-android.apk"
+  echo "            (앱을 쓰면 아래 수동 설정이 필요 없습니다)"
   echo "  아이폰:   설정 → Wi-Fi → 연결된 Wi-Fi 의 (i) → 프록시 구성 → 수동"
-  echo "  안드로이드: Wi-Fi → 연결된 네트워크 설정(톱니) → 프록시 → 수동"
+  echo "  안드로이드(수동): Wi-Fi → 연결된 네트워크 설정(톱니) → 프록시 → 수동"
   echo "  PC/맥:    네트워크 설정의 프록시에 같은 값 (HTTP/HTTPS/SOCKS5 모두 같은 포트)"
   echo
   echo "  ※ 맥북과 같은 Wi-Fi 에 연결돼 있어야 하고, 맥북에서 AHAspeed 가 켜져 있어야 합니다."
@@ -259,6 +261,56 @@ update_banner() {
   return 0
 }
 
+PYBIN="$(head -n1 "$APP_DIR/python" 2>/dev/null)"; [ -x "$PYBIN" ] || PYBIN="$(command -v python3)"
+
+# 등록(페어링)된 기기 목록
+cmd_devices() {
+  "$PYBIN" - "$APP_DIR/paired.json" <<'PYEOF'
+import json, sys
+try:
+    d = json.load(open(sys.argv[1]))
+except Exception:
+    d = {}
+if not d:
+    print("등록된 기기가 없습니다. 안드로이드 앱에서 [등록]을 누르면 이 맥에 확인 창이 뜹니다.")
+for i, (k, v) in enumerate(d.items(), 1):
+    print("  %d) %s   (등록: %s, ID: %s…)" % (i, v.get("name"), v.get("paired_at"), k[:8]))
+PYEOF
+  if [ -e "$APP_DIR/lock" ]; then echo "  잠금: 켜짐 (등록된 기기만 사용 가능)"; else echo "  잠금: 꺼짐 (같은 Wi-Fi 의 기기는 프록시 수동 설정으로도 사용 가능)"; fi
+}
+
+# 등록 해제:  vpnshare unpair <번호 또는 이름>
+cmd_unpair() {
+  [ -n "${1:-}" ] || { echo "사용법: vpnshare unpair <번호 또는 이름>   (목록: vpnshare devices)"; return 1; }
+  "$PYBIN" - "$APP_DIR/paired.json" "$1" <<'PYEOF'
+import json, os, sys
+path, key = sys.argv[1], sys.argv[2]
+try:
+    d = json.load(open(path))
+except Exception:
+    d = {}
+ids = list(d)
+hit = [ids[int(key) - 1]] if key.isdigit() and 0 < int(key) <= len(ids) else [k for k in ids if d[k].get("name") == key or k.startswith(key)]
+if not hit:
+    print("해당 기기를 찾지 못했습니다."); sys.exit(1)
+for k in hit:
+    print("등록 해제:", d.pop(k).get("name"))
+tmp = path + ".tmp"
+with os.fdopen(os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), "w") as f:
+    json.dump(d, f, ensure_ascii=False, indent=1)
+os.replace(tmp, path)
+PYEOF
+}
+
+# 잠금:  켜면 등록된 기기만 프록시를 쓸 수 있다 (아이폰 등 수동 설정 기기는 못 씀)
+cmd_lock() {
+  case "${1:-}" in
+    on)  : > "$APP_DIR/lock"; echo "잠금 켜짐: 등록된 기기만 사용할 수 있습니다." ;;
+    off) mv "$APP_DIR/lock" "$HOME/.Trash/vpnshare-lock.$$" 2>/dev/null; echo "잠금 꺼짐: 같은 Wi-Fi 의 기기는 수동 프록시 설정으로도 사용할 수 있습니다." ;;
+    *)   echo "사용법: vpnshare lock on|off" ;;
+  esac
+}
+
 cmd_uninstall() {
   cmd_stop
   launchctl bootout "gui/$(id -u)/$ULABEL" >/dev/null 2>&1
@@ -280,8 +332,11 @@ case "${1:-info}" in
   check)   cmd_check ;;
   update)  cmd_update ;;
   auto-check) cmd_auto_check ;;
+  devices) cmd_devices ;;
+  unpair)  cmd_unpair "${2:-}" ;;
+  lock)    cmd_lock "${2:-}" ;;
   tailscale-fix) cmd_tailscale_fix ;;
   logs)    tail -n "${2:-50}" "$LOG" ;;
   uninstall) cmd_uninstall ;;
-  *) echo "사용법: vpnshare [info|start|stop|restart|status|doctor|check|update|version|tailscale-fix|logs|uninstall]" ;;
+  *) echo "사용법: vpnshare [info|start|stop|restart|status|doctor|devices|unpair|lock|check|update|version|tailscale-fix|logs|uninstall]" ;;
 esac
