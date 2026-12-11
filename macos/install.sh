@@ -90,12 +90,23 @@ fi
 # 2) 파일 내려받기
 mkdir -p "$APP_DIR" "$BIN_DIR" "$HOME/Library/LaunchAgents" "$HOME/Library/Logs"
 TMP="$(mktemp -d)"
-progress "내려받는 중 (파일 4개)"
+# 이 스크립트가 파일로 실행됐고 옆에 나머지 파일이 있으면(저장소를 통째로 받은 경우) 내려받지 않고 그것을 쓴다.
+LOCAL_SRC=""
+if [ -f "$0" ] && [ "$(basename "$0")" = "install.sh" ]; then
+  d="$(cd "$(dirname "$0")" && pwd)"
+  if [ -s "$d/VERSION" ] && [ -s "$d/proxy.py" ] && [ -s "$d/vpnshare" ]; then LOCAL_SRC="$d"; fi
+fi
 GOT=""
-for src in $SOURCES; do
-  if fetch_set "$src" "$TMP"; then GOT="$src"; break; fi
-  echo "  ! 접속 실패: ${src%%/qkaTlehdrnf*} → 다른 경로로 다시 시도합니다"
-done
+if [ -n "$LOCAL_SRC" ]; then
+  progress "로컬 파일 사용 (내려받기 생략)"
+  cp "$LOCAL_SRC/VERSION" "$LOCAL_SRC/install.sh" "$LOCAL_SRC/proxy.py" "$LOCAL_SRC/vpnshare" "$TMP/" && GOT="local"
+else
+  progress "내려받는 중 (파일 4개)"
+  for src in $SOURCES; do
+    if fetch_set "$src" "$TMP"; then GOT="$src"; break; fi
+    echo "  ! 접속 실패: ${src%%/qkaTlehdrnf*} → 다른 경로로 다시 시도합니다"
+  done
+fi
 [ -n "$GOT" ] || die "다운로드 실패. GitHub 과 미러 모두 접속할 수 없습니다. VPN(AHAspeed)이 연결돼 있는지 확인하고, 규칙 모드라면 잠시 전역(Global) 모드로 바꿔 다시 실행해 보세요."
 case "$GOT" in *jsdelivr*) echo "  미러(jsDelivr)에서 받았습니다. 최신 반영이 조금 늦을 수 있으니 나중에  vpnshare check  를 실행해 보세요." ;; esac
 progress "파일 검증 및 설치"
@@ -167,7 +178,7 @@ case ":$PATH:" in
 esac
 
 # 5) Tailscale 과 같이 쓰기 위한 프록시 예외 설정
-progress "Tailscale 공존 설정"
+progress "Tailscale 공존 설정 (Tailscale 을 안 써도 무해)"
 "$BIN_DIR/vpnshare" tailscale-fix || true
 
 # 6) 점검 + 안내

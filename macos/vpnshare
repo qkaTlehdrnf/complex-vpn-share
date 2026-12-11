@@ -151,7 +151,7 @@ cmd_doctor() {
   else bad "프록시 경유 Google 접속 실패 (code=$code) → AHAspeed 가 연결돼 있는지 확인"; fi
 
   echo "[Tailscale]"
-  if [ ! -x "$TS_CLI" ]; then bad "Tailscale 을 찾지 못함"
+  if [ ! -x "$TS_CLI" ]; then warn "Tailscale 없음 (VPN 공유만 쓴다면 문제 없음)"
   elif "$TS_CLI" status >/dev/null 2>&1; then
     ok "Tailscale 연결됨 (내 IP: $(ts_ip))"
     iface="$(route -n get 100.100.100.100 2>/dev/null | awk '/interface:/{print $2}')"
@@ -162,7 +162,7 @@ cmd_doctor() {
       warn "프록시 경유 Tailscale(100.100.100.100) 응답 없음"
     fi
   else
-    bad "Tailscale 이 꺼져 있거나 로그인 안 됨 → Tailscale 앱에서 연결"
+    warn "Tailscale 꺼져 있음 (VPN 공유만 쓴다면 문제 없음. 같이 쓰려면 Tailscale 앱에서 연결)"
   fi
   if [ "$up" = 1 ]; then
     if scutil --proxy | grep -q '100.64.0.0/10'; then ok "프록시 예외에 Tailscale 대역 있음"
