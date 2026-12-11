@@ -10,7 +10,7 @@
 curl -fsSL https://raw.githubusercontent.com/qkaTlehdrnf/complex-vpn-share/main/macos/install.sh | bash
 ```
 
-설치가 끝나면 화면에 **프록시 서버 IP와 포트**가 나옵니다. 그 값을 다른 기기에 넣으면 끝입니다.
+설치 중에는 진행 막대로 단계가 표시되고, 끝나면 화면에 **프록시 서버 IP와 포트**가 나옵니다. 그 값을 다른 기기에 넣으면 끝입니다.
 
 - 아이폰: 설정 → Wi-Fi → 연결된 Wi-Fi의 (i) → 프록시 구성 → 수동 → 서버/포트 입력
 - 안드로이드: Wi-Fi → 연결된 네트워크 설정 → 프록시 → 수동 → 호스트/포트 입력

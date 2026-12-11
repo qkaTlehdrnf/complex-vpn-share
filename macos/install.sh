@@ -15,11 +15,25 @@ ULABEL="com.vpnshare.updatecheck"
 UPLIST="$HOME/Library/LaunchAgents/$ULABEL.plist"
 OLD_VER="${VPNSHARE_UPDATE_FROM:-}"
 
-say() { printf '\033[1m==> %s\033[0m\n' "$*"; }
+# 진행 막대:  [██████░░░░░░░░░░░░░░]  30%  (3/11) 설명
+STEP=0
+TOTAL=11
+progress() {
+  STEP=$((STEP + 1))
+  local width=20 filled i bar=""
+  filled=$((STEP * width / TOTAL))
+  i=0
+  while [ "$i" -lt "$width" ]; do
+    if [ "$i" -lt "$filled" ]; then bar="$bar█"; else bar="$bar░"; fi
+    i=$((i + 1))
+  done
+  printf '\033[1m[%s] %3d%%  (%d/%d) %s\033[0m\n' "$bar" $((STEP * 100 / TOTAL)) "$STEP" "$TOTAL" "$*"
+}
 die() { printf '\033[31m오류: %s\033[0m\n' "$*" >&2; exit 1; }
 
 [ "$(uname -s)" = "Darwin" ] || die "macOS 전용입니다."
 
+progress "환경 확인"
 # 1) python3 확인 (/usr/bin/python3 은 Xcode Command Line Tools 가 있어야 동작)
 PY="$(command -v python3 || true)"
 if [ -z "$PY" ] || { [ "$PY" = "/usr/bin/python3" ] && ! xcode-select -p >/dev/null 2>&1; }; then
@@ -29,13 +43,14 @@ fi
   || die "Python 3.8 이상이 필요합니다."
 
 # 2) 파일 내려받기
-say "파일 설치 중"
 mkdir -p "$APP_DIR" "$BIN_DIR" "$HOME/Library/LaunchAgents" "$HOME/Library/Logs"
 TMP="$(mktemp -d)"
 for f in VERSION install.sh proxy.py vpnshare; do
+  progress "내려받는 중: $f"
   curl -fsSL "$REPO_RAW/$f" -o "$TMP/$f" || die "$f 다운로드 실패 (VPN 이 켜져 있는지 확인)"
   [ -s "$TMP/$f" ] || die "$f 가 비어 있습니다."
 done
+progress "파일 검증 및 설치"
 bash -n "$TMP/vpnshare" || die "받은 vpnshare 파일이 손상됐습니다."
 "$PY" -c 'import sys; compile(open(sys.argv[1]).read(), "proxy.py", "exec")' "$TMP/proxy.py" || die "받은 proxy.py 파일이 손상됐습니다."
 # 설치된 내용의 지문. vpnshare 가 GitHub 과 비교해 업데이트를 감지하는 데 쓴다.
@@ -51,7 +66,7 @@ echo "$REPO_RAW" > "$APP_DIR/repo_raw"
 : > "$APP_DIR/update-available"
 
 # 3) 로그인 시 자동 실행 (LaunchAgent)
-say "자동 실행 등록 중"
+progress "로그인 시 자동 실행 등록"
 cat > "$PLIST" <<EOF
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -72,6 +87,7 @@ EOF
 launchctl bootout "gui/$(id -u)/$LABEL" >/dev/null 2>&1 || true
 launchctl bootstrap "gui/$(id -u)" "$PLIST" || die "서비스 등록 실패"
 
+progress "업데이트 자동 확인 등록"
 # 3-1) 업데이트 자동 확인 (로그인 시 + 6시간마다). 알림만 하고, 적용은 vpnshare update 로 한다.
 cat > "$UPLIST" <<EOF
 <?xml version="1.0" encoding="UTF-8"?>
@@ -103,13 +119,14 @@ case ":$PATH:" in
 esac
 
 # 5) Tailscale 과 같이 쓰기 위한 프록시 예외 설정
-say "Tailscale 공존 설정 중"
+progress "Tailscale 공존 설정"
 "$BIN_DIR/vpnshare" tailscale-fix || true
 
 # 6) 점검 + 안내
 sleep 2
-say "점검"
+progress "동작 점검"
 "$BIN_DIR/vpnshare" doctor || true
+progress "완료"
 "$BIN_DIR/vpnshare" info
 if [ -n "$OLD_VER" ]; then
   printf '\033[32m✔ 업데이트 완료: v%s → v%s\033[0m\n' "$OLD_VER" "$NEW_VER"
