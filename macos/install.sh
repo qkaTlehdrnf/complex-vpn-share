@@ -42,7 +42,7 @@ progress() {
   filled=$((STEP * width / TOTAL))
   i=0
   while [ "$i" -lt "$width" ]; do
-    if [ "$i" -lt "$filled" ]; then bar="$bar█"; else bar="$bar░"; fi
+    if [ "$i" -lt "$filled" ]; then bar="${bar}█"; else bar="${bar}░"; fi
     i=$((i + 1))
   done
   printf '\033[1m[%s] %3d%%  (%d/%d) %s\033[0m\n' "$bar" $((STEP * 100 / TOTAL)) "$STEP" "$TOTAL" "$*"
