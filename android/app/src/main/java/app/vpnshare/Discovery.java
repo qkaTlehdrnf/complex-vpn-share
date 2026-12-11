@@ -9,9 +9,14 @@ import android.net.NetworkCapabilities;
 
 import org.json.JSONObject;
 
+import java.net.DatagramPacket;
+import java.net.DatagramSocket;
 import java.net.Inet4Address;
+import java.net.InetAddress;
 import java.net.InetSocketAddress;
 import java.net.Socket;
+import java.net.SocketTimeoutException;
+import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.LinkedHashSet;
@@ -73,25 +78,102 @@ class Discovery {
 		}
 	}
 
-	/** 이 Wi-Fi 의 같은 대역(최대 254개 주소)에서 찾을 후보 주소. 내 주소는 뺀다. */
-	static List<String> candidates(Context c, Network wifi) {
-		List<String> out = new ArrayList<>();
+	private static List<LinkAddress> ipv4(Context c, Network wifi) {
+		List<LinkAddress> out = new ArrayList<>();
 		ConnectivityManager cm = (ConnectivityManager) c.getSystemService(Context.CONNECTIVITY_SERVICE);
 		LinkProperties lp = cm == null ? null : cm.getLinkProperties(wifi);
 		if (lp == null) return out;
 		for (LinkAddress la : lp.getLinkAddresses()) {
-			if (!(la.getAddress() instanceof Inet4Address)) continue;
-			byte[] a = la.getAddress().getAddress();
-			int me = a[3] & 0xff;
-			String base = (a[0] & 0xff) + "." + (a[1] & 0xff) + "." + (a[2] & 0xff) + ".";
-			for (int i = 1; i <= 254; i++) if (i != me) out.add(base + i);
+			if (la.getAddress() instanceof Inet4Address) out.add(la);
 		}
 		return out;
 	}
 
+	private static int toInt(byte[] a) {
+		return ((a[0] & 0xff) << 24) | ((a[1] & 0xff) << 16) | ((a[2] & 0xff) << 8) | (a[3] & 0xff);
+	}
+
+	private static String toText(int v) {
+		return ((v >>> 24) & 0xff) + "." + ((v >>> 16) & 0xff) + "." + ((v >>> 8) & 0xff) + "." + (v & 0xff);
+	}
+
 	/**
-	 * 찾기. 먼저 알고 있는 주소(등록된 맥북의 마지막 주소)를 보고, 그다음 같은 대역 전체를 훑는다.
-	 * 보통 2~4초 걸린다.
+	 * 이 Wi-Fi 대역에서 하나씩 확인해 볼 후보 주소. 내 주소는 뺀다.
+	 * 대역이 넓은 Wi-Fi(학교, 회사)도 있어서 내 주소 주변 최대 1022개(/22)까지 보고,
+	 * 내 주소와 가까운 것부터 확인하도록 /24 를 앞에 둔다.
+	 */
+	static List<String> candidates(Context c, Network wifi) {
+		Set<String> out = new LinkedHashSet<>();
+		for (LinkAddress la : ipv4(c, wifi)) {
+			int me = toInt(la.getAddress().getAddress());
+			int prefix = Math.max(22, Math.min(30, la.getPrefixLength()));
+			int near = me & 0xffffff00;
+			for (int i = 1; i <= 254; i++) if ((near | i) != me) out.add(toText(near | i));
+			if (prefix < 24) {
+				int mask = -1 << (32 - prefix);
+				int base = me & mask;
+				int size = 1 << (32 - prefix);
+				for (int i = 1; i < size - 1; i++) if ((base | i) != me) out.add(toText(base | i));
+			}
+		}
+		return new ArrayList<>(out);
+	}
+
+	/**
+	 * UDP 방송으로 찾기. 같은 Wi-Fi 의 모든 기기에 한 번에 물어보므로 대역이 넓어도 빠르다.
+	 * 답한 주소는 그 뒤에 probe 로 포트 접속까지 다시 확인한다.
+	 */
+	static List<String[]> broadcast(Context c, Network wifi, Set<Integer> ports) {
+		List<String[]> hosts = new ArrayList<>();
+		try (DatagramSocket s = new DatagramSocket()) {
+			wifi.bindSocket(s);
+			s.setBroadcast(true);
+			s.setSoTimeout(300);
+			byte[] ask = "vpnshare-discover".getBytes(StandardCharsets.UTF_8);
+			Set<String> targets = new LinkedHashSet<>();
+			targets.add("255.255.255.255");
+			for (LinkAddress la : ipv4(c, wifi)) {
+				int me = toInt(la.getAddress().getAddress());
+				int p = la.getPrefixLength();
+				if (p > 0 && p < 31) targets.add(toText(me | ~(-1 << (32 - p))));
+			}
+			Set<String> seen = new LinkedHashSet<>();
+			long end = System.currentTimeMillis() + 1800;
+			int round = 0;
+			while (System.currentTimeMillis() < end) {
+				if (round++ < 3) {
+					for (String t : targets) {
+						for (int port : ports) {
+							try {
+								s.send(new DatagramPacket(ask, ask.length, InetAddress.getByName(t), port));
+							} catch (Exception e) {
+								// 이 대상으로는 못 보내는 경우가 있다 (다음 대상으로)
+							}
+						}
+					}
+				}
+				try {
+					byte[] buf = new byte[2048];
+					DatagramPacket in = new DatagramPacket(buf, buf.length);
+					s.receive(in);
+					JSONObject o = new JSONObject(new String(buf, 0, in.getLength(), StandardCharsets.UTF_8));
+					String host = in.getAddress().getHostAddress();
+					if ("vpnshare".equals(o.optString("app")) && seen.add(host)) {
+						hosts.add(new String[] { host, String.valueOf(o.optInt("port", DEFAULT_PORT)) });
+					}
+				} catch (SocketTimeoutException e) {
+					// 아직 답이 없으면 다시 보낸다
+				}
+			}
+		} catch (Exception e) {
+			// 방송이 막힌 Wi-Fi 에서는 아래의 주소 훑기로 넘어간다
+		}
+		return hosts;
+	}
+
+	/**
+	 * 찾기. 알고 있는 주소(등록된 맥북의 마지막 주소) → UDP 방송 → 같은 대역 주소 훑기 순서.
+	 * 보통 2~3초, 방송이 막힌 넓은 대역에서는 10초쯤 걸린다.
 	 */
 	static List<Found> scan(Context c, Network wifi, List<Peer> known) {
 		return scan(c, wifi, known, false);
@@ -111,7 +193,14 @@ class Discovery {
 			if (f != null && seen.add(f.macId)) found.add(f);
 		}
 		if (knownOnlyIfFound && !found.isEmpty()) return new ArrayList<>(found);
-		ExecutorService pool = Executors.newFixedThreadPool(48);
+		// 1) 방송으로 한 번에 물어본다
+		for (String[] hp : broadcast(c, wifi, ports)) {
+			Found f = probe(wifi, hp[0], Integer.parseInt(hp[1]), 1500);
+			if (f != null && seen.add(f.macId)) found.add(f);
+		}
+		if (!found.isEmpty()) return new ArrayList<>(found);
+		// 2) 방송에 답이 없으면 주소를 하나씩 확인한다
+		ExecutorService pool = Executors.newFixedThreadPool(64);
 		for (final String host : candidates(c, wifi)) {
 			for (final int port : ports) {
 				pool.execute(new Runnable() {
@@ -125,7 +214,7 @@ class Discovery {
 		}
 		pool.shutdown();
 		try {
-			pool.awaitTermination(8, TimeUnit.SECONDS);
+			pool.awaitTermination(12, TimeUnit.SECONDS);
 		} catch (InterruptedException e) {
 			Thread.currentThread().interrupt();
 		}

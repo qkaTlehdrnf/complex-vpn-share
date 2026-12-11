@@ -363,7 +363,7 @@ public class MainActivity extends Activity {
 						verified.clear();
 						verified.addAll(ok);
 						if (list.isEmpty()) {
-							say("맥북을 찾지 못했습니다. 맥북과 같은 Wi-Fi 인지, 맥북에서 vpnshare 가 켜져 있는지 확인하세요.");
+							say("맥북을 찾지 못했습니다.\n· 맥북과 같은 Wi-Fi 인지 확인\n· 맥북의 vpnshare 가 v1.4.1 이상인지 확인 (맥북에서 vpnshare update)\n· 그래도 안 되면 아래 [주소 직접 입력]에 맥북 주소를 넣어 보세요");
 						} else {
 							say("맥북 " + list.size() + "대를 찾았습니다.");
 						}

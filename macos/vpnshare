@@ -169,6 +169,9 @@ cmd_doctor() {
   if running; then ok "vpnshare 실행 중 (포트 $PORT)"; else bad "vpnshare 꺼져 있음 → vpnshare start"; fi
   curl -s -m 5 --noproxy '*' "http://127.0.0.1:$PORT/" 2>/dev/null | sed 's/^/    /'
 
+  if /usr/libexec/ApplicationFirewall/socketfilterfw --getglobalstate 2>/dev/null | grep -qi "enabled"; then
+    warn "맥 방화벽이 켜져 있음 → 다른 기기가 못 찾으면: 시스템 설정 > 네트워크 > 방화벽 > 옵션에서 python 의 들어오는 연결을 허용"
+  fi
   echo "[VPN (AHAspeed)]"
   up="$(scutil --proxy | awk '/HTTPSEnable : 1|HTTPEnable : 1|SOCKSEnable : 1|ProxyAutoConfigEnable : 1/{f=1} END{print f+0}')"
   detect_proxy

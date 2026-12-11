@@ -638,8 +638,30 @@ async def handle(cr, cw):
             pass
 
 
+class DiscoveryResponder(asyncio.DatagramProtocol):
+    """같은 Wi-Fi 의 기기가 UDP 방송으로 "vpnshare-discover" 를 보내면 내 정보를 답한다 (앱의 자동 찾기용)."""
+
+    def connection_made(self, transport):
+        self.transport = transport
+
+    def datagram_received(self, data, addr):
+        if data.strip() != b"vpnshare-discover" or not client_allowed(addr[0]):
+            return
+        info = {"app": "vpnshare", "version": app_version(), "mac_id": mac_id(),
+                "mac_name": mac_name(), "port": PORT, "lock": locked()}
+        try:
+            self.transport.sendto(json.dumps(info, ensure_ascii=False).encode("utf-8"), addr)
+        except Exception:
+            pass
+
+
 async def main():
     server = await asyncio.start_server(handle, host=None, port=PORT, reuse_address=True)
+    try:
+        await asyncio.get_running_loop().create_datagram_endpoint(
+            DiscoveryResponder, local_addr=("0.0.0.0", PORT), allow_broadcast=True)
+    except Exception as e:
+        log("자동 찾기 응답(UDP)을 켜지 못함:", e)
     up = get_upstream()
     log("vpnshare listening on port %d, upstream=%s" % (PORT, "%s://%s:%d" % up if up else "direct"))
     async with server:
