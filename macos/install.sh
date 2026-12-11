@@ -1,6 +1,6 @@
 #!/bin/bash
 # complex-vpn-share: macOS 설치 스크립트
-#   curl -fsSL https://raw.githubusercontent.com/qkaTlehdrnf/complex-vpn-share/main/macos/install.sh | bash
+#   설치 명령은 README 참고 (중국에서는 VPN 프록시를 거쳐 받아야 해서 한 줄이 조금 길다)
 # 포트를 바꾸려면:  ... | VPNSHARE_PORT=8888 bash
 set -eu
 
@@ -14,6 +14,24 @@ LOG="$HOME/Library/Logs/vpnshare.log"
 ULABEL="com.vpnshare.updatecheck"
 UPLIST="$HOME/Library/LaunchAgents/$ULABEL.plist"
 OLD_VER="${VPNSHARE_UPDATE_FROM:-}"
+
+# 터미널의 curl 은 맥의 "시스템 프록시"를 따르지 않는다. VPN 이 프록시 모드로 켜져 있으면
+# 그 주소를 찾아 curl 에 직접 넘긴다. (TUN 모드이거나 이미 https_proxy 가 있으면 그대로 둔다)
+PROXY=""
+detect_proxy() {
+  [ -n "${https_proxy:-}${HTTPS_PROXY:-}${all_proxy:-}${ALL_PROXY:-}" ] && return 0
+  PROXY="$(scutil --proxy 2>/dev/null | awk '
+    /HTTPSEnable : 1/{he=1} /HTTPSProxy/{hh=$3} /HTTPSPort/{hp=$3}
+    /HTTPEnable : 1/{e=1}   /HTTPProxy/{h=$3}   /HTTPPort/{p=$3}
+    /SOCKSEnable : 1/{se=1} /SOCKSProxy/{sh=$3} /SOCKSPort/{sp=$3}
+    END { if (he && hh && hp) print "http://" hh ":" hp
+          else if (e && h && p) print "http://" h ":" p
+          else if (se && sh && sp) print "socks5h://" sh ":" sp }')"
+  return 0
+}
+fetch() {
+  if [ -n "$PROXY" ]; then curl -x "$PROXY" "$@"; else curl "$@"; fi
+}
 
 # 진행 막대:  [██████░░░░░░░░░░░░░░]  30%  (3/11) 설명
 STEP=0
@@ -34,6 +52,8 @@ die() { printf '\033[31m오류: %s\033[0m\n' "$*" >&2; exit 1; }
 [ "$(uname -s)" = "Darwin" ] || die "macOS 전용입니다."
 
 progress "환경 확인"
+detect_proxy
+[ -n "$PROXY" ] && echo "  VPN 프록시 감지: $PROXY (이 주소로 내려받습니다)"
 # 1) python3 확인 (/usr/bin/python3 은 Xcode Command Line Tools 가 있어야 동작)
 PY="$(command -v python3 || true)"
 if [ -z "$PY" ] || { [ "$PY" = "/usr/bin/python3" ] && ! xcode-select -p >/dev/null 2>&1; }; then
@@ -47,7 +67,8 @@ mkdir -p "$APP_DIR" "$BIN_DIR" "$HOME/Library/LaunchAgents" "$HOME/Library/Logs"
 TMP="$(mktemp -d)"
 for f in VERSION install.sh proxy.py vpnshare; do
   progress "내려받는 중: $f"
-  curl -fsSL "$REPO_RAW/$f" -o "$TMP/$f" || die "$f 다운로드 실패 (VPN 이 켜져 있는지 확인)"
+  fetch -fsSL --connect-timeout 10 -m 60 "$REPO_RAW/$f" -o "$TMP/$f" \
+    || die "$f 다운로드 실패. GitHub 에 접속할 수 없습니다. VPN(AHAspeed)이 연결돼 있는지 확인하세요."
   [ -s "$TMP/$f" ] || die "$f 가 비어 있습니다."
 done
 progress "파일 검증 및 설치"

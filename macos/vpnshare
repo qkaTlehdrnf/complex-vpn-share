@@ -17,6 +17,24 @@ VERSION="$(head -n1 "$APP_DIR/VERSION" 2>/dev/null || echo '?')"
 FLAG="$APP_DIR/update-available"
 BYPASS_ADD="100.64.0.0/10 100.100.100.100 *.ts.net"
 
+# 터미널의 curl 은 맥의 "시스템 프록시"를 따르지 않는다. VPN 이 프록시 모드로 켜져 있으면
+# 그 주소를 찾아 curl 에 직접 넘긴다. (TUN 모드이거나 이미 https_proxy 가 있으면 그대로 둔다)
+PROXY=""
+detect_proxy() {
+  [ -n "${https_proxy:-}${HTTPS_PROXY:-}${all_proxy:-}${ALL_PROXY:-}" ] && return 0
+  PROXY="$(scutil --proxy 2>/dev/null | awk '
+    /HTTPSEnable : 1/{he=1} /HTTPSProxy/{hh=$3} /HTTPSPort/{hp=$3}
+    /HTTPEnable : 1/{e=1}   /HTTPProxy/{h=$3}   /HTTPPort/{p=$3}
+    /SOCKSEnable : 1/{se=1} /SOCKSProxy/{sh=$3} /SOCKSPort/{sp=$3}
+    END { if (he && hh && hp) print "http://" hh ":" hp
+          else if (e && h && p) print "http://" h ":" p
+          else if (se && sh && sp) print "socks5h://" sh ":" sp }')"
+  return 0
+}
+fetch() {
+  if [ -n "$PROXY" ]; then curl -x "$PROXY" "$@"; else curl "$@"; fi
+}
+
 ok()   { printf '  \033[32m✔\033[0m %s\n' "$*"; }
 warn() { printf '  \033[33m!\033[0m %s\n' "$*"; }
 bad()  { printf '  \033[31m✘\033[0m %s\n' "$*"; }
@@ -101,7 +119,7 @@ cmd_doctor() {
   local code up iface
   echo "[프록시]"
   if running; then ok "vpnshare 실행 중 (포트 $PORT)"; else bad "vpnshare 꺼져 있음 → vpnshare start"; fi
-  curl -s -m 5 "http://127.0.0.1:$PORT/" 2>/dev/null | sed 's/^/    /'
+  curl -s -m 5 --noproxy '*' "http://127.0.0.1:$PORT/" 2>/dev/null | sed 's/^/    /'
 
   echo "[VPN (AHAspeed)]"
   up="$(scutil --proxy | awk '/HTTPSEnable : 1|HTTPEnable : 1|SOCKSEnable : 1|ProxyAutoConfigEnable : 1/{f=1} END{print f+0}')"
@@ -134,8 +152,9 @@ cmd_doctor() {
 remote_check() {
   local tmp f sha
   tmp="$(mktemp -d)" || return 2
+  detect_proxy
   for f in VERSION install.sh proxy.py vpnshare; do
-    curl -fsSL -m 20 "$REPO_RAW/$f" -o "$tmp/$f" 2>/dev/null || return 2
+    fetch -fsSL --connect-timeout 10 -m 30 "$REPO_RAW/$f" -o "$tmp/$f" 2>/dev/null || return 2
   done
   sha="$(cat "$tmp/VERSION" "$tmp/install.sh" "$tmp/proxy.py" "$tmp/vpnshare" | shasum -a 256 | cut -d' ' -f1)"
   REMOTE_VER="$(head -n1 "$tmp/VERSION")"
@@ -178,7 +197,7 @@ cmd_update() {
     2) bad "업데이트 확인 실패 (GitHub 에 접속할 수 없음. VPN 확인)"; return 1 ;;
   esac
   echo "v$REMOTE_VER 내려받아 적용하는 중..."
-  curl -fsSL -m 30 "$REPO_RAW/install.sh" | VPNSHARE_PORT="$PORT" VPNSHARE_REPO_RAW="$REPO_RAW" VPNSHARE_UPDATE_FROM="$VERSION" bash
+  fetch -fsSL --connect-timeout 10 -m 60 "$REPO_RAW/install.sh" | VPNSHARE_PORT="$PORT" VPNSHARE_REPO_RAW="$REPO_RAW" VPNSHARE_UPDATE_FROM="$VERSION" bash
 }
 
 update_banner() {
