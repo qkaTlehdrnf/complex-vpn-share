@@ -76,7 +76,7 @@ fetch() {
 }
 # 한 번의 연결로 네 파일을 모두 받는다 (연결 횟수를 줄여 불안정한 회선에서 실패를 줄임). $1=주소, $2=저장 폴더
 fetch_set() {
-  fetch -fsSL --fail-early --connect-timeout 10 -m 120 --retry 3 --retry-delay 1 \
+  fetch -fsSL --fail-early --connect-timeout 10 -m "${FETCH_MAX:-120}" --retry "${FETCH_RETRY:-3}" --retry-delay 1 \
     "$1/VERSION" -o "$2/VERSION" "$1/install.sh" -o "$2/install.sh" \
     "$1/proxy.py" -o "$2/proxy.py" "$1/vpnshare" -o "$2/vpnshare" \
     && [ -s "$2/VERSION" ] && [ -s "$2/install.sh" ] && [ -s "$2/proxy.py" ] && [ -s "$2/vpnshare" ]

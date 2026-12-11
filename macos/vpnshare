@@ -75,7 +75,7 @@ fetch() {
 }
 # 한 번의 연결로 네 파일을 모두 받는다 (연결 횟수를 줄여 불안정한 회선에서 실패를 줄임). $1=주소, $2=저장 폴더
 fetch_set() {
-  fetch -fsSL --fail-early --connect-timeout 10 -m 120 --retry 3 --retry-delay 1 \
+  fetch -fsSL --fail-early --connect-timeout 10 -m "${FETCH_MAX:-120}" --retry "${FETCH_RETRY:-3}" --retry-delay 1 \
     "$1/VERSION" -o "$2/VERSION" "$1/install.sh" -o "$2/install.sh" \
     "$1/proxy.py" -o "$2/proxy.py" "$1/vpnshare" -o "$2/vpnshare" \
     && [ -s "$2/VERSION" ] && [ -s "$2/install.sh" ] && [ -s "$2/proxy.py" ] && [ -s "$2/vpnshare" ]
@@ -209,7 +209,8 @@ remote_check() {
   local tmp sha
   tmp="$(mktemp -d)" || return 2
   detect_proxy
-  fetch_set "$REPO_RAW" "$tmp" 2>/dev/null || return 2
+  # 확인은 짧게 끝낸다 (응답이 없으면 최대 1분쯤). 실제 내려받기는 설치 스크립트가 넉넉한 시간으로 한다.
+  FETCH_MAX=25 FETCH_RETRY=1 fetch_set "$REPO_RAW" "$tmp" 2>/dev/null || return 2
   sha="$(cat "$tmp/VERSION" "$tmp/install.sh" "$tmp/proxy.py" "$tmp/vpnshare" | shasum -a 256 | cut -d' ' -f1)"
   REMOTE_VER="$(head -n1 "$tmp/VERSION")"
   REMOTE_SHA="$sha"
@@ -218,6 +219,7 @@ remote_check() {
 
 cmd_check() {
   echo "현재 버전: v$VERSION"
+  echo "GitHub 에서 새 버전을 확인하는 중… (응답이 없으면 최대 1분)"
   remote_check
   case $? in
     0) echo "$REMOTE_VER $REMOTE_SHA" > "$FLAG"
@@ -245,10 +247,11 @@ cmd_auto_check() {
 
 cmd_update() {
   echo "현재 버전: v$VERSION"
+  echo "GitHub 에서 새 버전을 확인하는 중… (응답이 없으면 최대 1분)"
   remote_check
   case $? in
     1) : > "$FLAG"; ok "이미 최신 버전입니다."; return 0 ;;
-    2) bad "업데이트 확인 실패 (GitHub 에 접속할 수 없음. VPN 확인)"; return 1 ;;
+    2) bad "업데이트 확인 실패: GitHub 에 접속할 수 없습니다. 맥의 VPN(AHAspeed)이 실제로 연결돼 있는지  vpnshare doctor  로 확인하세요."; return 1 ;;
   esac
   echo "v$REMOTE_VER 내려받아 적용하는 중..."
   local inst
