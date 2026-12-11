@@ -24,11 +24,21 @@ curl -fsSL https://raw.githubusercontent.com/qkaTlehdrnf/complex-vpn-share/main/
 vpnshare            # 다른 기기에 넣을 IP/포트 다시 보기
 vpnshare doctor     # VPN, Tailscale, 프록시 상태 점검
 vpnshare tailscale-fix   # Tailscale 대역을 시스템 프록시 예외에 다시 등록
+vpnshare check      # 지금 업데이트 확인
+vpnshare update     # 새 버전 적용 (설정은 그대로 유지)
+vpnshare version    # 현재 버전
 vpnshare stop       # 공유 끄기
 vpnshare start      # 공유 켜기
 vpnshare logs       # 접속 로그
 vpnshare uninstall  # 제거
 ```
+
+## 업데이트
+
+- 로그인할 때와 6시간마다 GitHub 저장소의 `macos/` 파일을 설치된 것과 비교합니다. 내용이 하나라도 다르면 **맥 알림**으로 알려 주고, `vpnshare` 명령을 실행할 때도 안내가 나옵니다. 같은 변경은 한 번만 알립니다.
+- 알림만 하고 자동으로 적용하지는 않습니다. `vpnshare update`를 실행하면 내려받아 교체하고 `업데이트 완료: v이전 → v새버전`을 보여 줍니다. 포트 등 설정은 유지됩니다.
+- 저장소를 고치는 사람은 `macos/VERSION`의 숫자도 함께 올려 주세요. 올리지 않아도 변경은 감지되지만, 알림에 표시되는 버전이 같게 나옵니다.
+- GitHub의 raw 파일은 최대 5분쯤 캐시되므로 푸시 직후에는 감지가 조금 늦을 수 있습니다.
 
 ## 동작 방식
 

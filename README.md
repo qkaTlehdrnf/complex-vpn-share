@@ -16,6 +16,8 @@ curl -fsSL https://raw.githubusercontent.com/qkaTlehdrnf/complex-vpn-share/main/
 
 자세한 내용은 [macos/README.md](macos/README.md)를 보세요.
 
+설치 후에는 이 저장소가 바뀔 때마다 맥 알림으로 알려 주며, `vpnshare update`로 적용합니다.
+
 ## 폴더 규칙
 
 새 조합을 추가할 때는 다음을 따릅니다.
@@ -23,4 +25,9 @@ curl -fsSL https://raw.githubusercontent.com/qkaTlehdrnf/complex-vpn-share/main/
 - 폴더 이름은 공유하는 쪽 기기의 OS (`macos/`, `windows/`, `android/`, `linux/`, `router/` 등). 같은 OS에서 방식이 여럿이면 하위 폴더로 나눕니다.
 - 각 폴더에 `README.md`(복붙용 설치 명령, 다른 기기 설정법, 제약)와 `install.sh` 또는 그 OS의 설치 스크립트를 둡니다.
 - 설치 스크립트는 다시 실행해도 안전해야 하고, 제거 방법을 함께 제공합니다.
+- 폴더마다 `VERSION` 파일을 두고, 내용을 고칠 때 숫자를 올립니다. 설치된 쪽은 이 폴더의 변경을 감지해 업데이트를 알립니다.
 - 계정, 구독 링크, 키 같은 비밀 정보는 저장소에 넣지 않습니다.
+
+## 라이선스
+
+[MIT](LICENSE)

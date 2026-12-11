@@ -10,6 +10,11 @@ PORT_FILE="$APP_DIR/port"
 PORT="$(cat "$PORT_FILE" 2>/dev/null || echo 7899)"
 TS_CLI="/Applications/Tailscale.app/Contents/MacOS/Tailscale"
 command -v tailscale >/dev/null 2>&1 && TS_CLI="$(command -v tailscale)"
+ULABEL="com.vpnshare.updatecheck"
+UPLIST="$HOME/Library/LaunchAgents/$ULABEL.plist"
+REPO_RAW="$(cat "$APP_DIR/repo_raw" 2>/dev/null || echo https://raw.githubusercontent.com/qkaTlehdrnf/complex-vpn-share/main/macos)"
+VERSION="$(head -n1 "$APP_DIR/VERSION" 2>/dev/null || echo '?')"
+FLAG="$APP_DIR/update-available"
 BYPASS_ADD="100.64.0.0/10 100.100.100.100 *.ts.net"
 
 ok()   { printf '  \033[32m✔\033[0m %s\n' "$*"; }
@@ -125,8 +130,66 @@ cmd_doctor() {
   fi
 }
 
+# GitHub 의 파일과 설치된 파일을 비교한다. 0=새 버전 있음(REMOTE_VER 설정), 1=최신, 2=확인 실패
+remote_check() {
+  local tmp f sha
+  tmp="$(mktemp -d)" || return 2
+  for f in VERSION install.sh proxy.py vpnshare; do
+    curl -fsSL -m 20 "$REPO_RAW/$f" -o "$tmp/$f" 2>/dev/null || return 2
+  done
+  sha="$(cat "$tmp/VERSION" "$tmp/install.sh" "$tmp/proxy.py" "$tmp/vpnshare" | shasum -a 256 | cut -d' ' -f1)"
+  REMOTE_VER="$(head -n1 "$tmp/VERSION")"
+  REMOTE_SHA="$sha"
+  [ "$sha" != "$(cat "$APP_DIR/installed.sha" 2>/dev/null)" ]
+}
+
+cmd_check() {
+  echo "현재 버전: v$VERSION"
+  remote_check
+  case $? in
+    0) echo "$REMOTE_VER $REMOTE_SHA" > "$FLAG"
+       if [ "$VERSION" = "$REMOTE_VER" ]; then printf '\033[33m저장소 내용이 바뀌었습니다 (버전 표기는 v%s 그대로)\033[0m\n' "$VERSION"
+       else printf '\033[33m새 버전이 있습니다: v%s → v%s\033[0m\n' "$VERSION" "$REMOTE_VER"; fi
+       echo "적용하려면:  vpnshare update" ;;
+    1) : > "$FLAG"; ok "최신 버전입니다." ;;
+    *) bad "업데이트 확인 실패 (GitHub 에 접속할 수 없음. VPN 확인)" ;;
+  esac
+}
+
+# launchd 가 주기적으로 부른다. 같은 변경은 한 번만 알린다.
+cmd_auto_check() {
+  remote_check
+  case $? in
+    0) if [ "$(cut -d' ' -f2 "$FLAG" 2>/dev/null)" != "$REMOTE_SHA" ]; then
+         echo "$REMOTE_VER $REMOTE_SHA" > "$FLAG"
+         echo "$(date '+%H:%M:%S') 업데이트 발견: v$VERSION → v$REMOTE_VER"
+         osascript -e "display notification \"새 버전 v$REMOTE_VER 이 있습니다. 터미널에서 vpnshare update\" with title \"vpnshare 업데이트\"" >/dev/null 2>&1
+       fi ;;
+    1) : > "$FLAG" ;;
+  esac
+  return 0
+}
+
+cmd_update() {
+  echo "현재 버전: v$VERSION"
+  remote_check
+  case $? in
+    1) : > "$FLAG"; ok "이미 최신 버전입니다."; return 0 ;;
+    2) bad "업데이트 확인 실패 (GitHub 에 접속할 수 없음. VPN 확인)"; return 1 ;;
+  esac
+  echo "v$REMOTE_VER 내려받아 적용하는 중..."
+  curl -fsSL -m 30 "$REPO_RAW/install.sh" | VPNSHARE_PORT="$PORT" VPNSHARE_REPO_RAW="$REPO_RAW" VPNSHARE_UPDATE_FROM="$VERSION" bash
+}
+
+update_banner() {
+  [ -s "$FLAG" ] && printf '\033[33m★ 새 버전 v%s 이 있습니다 (현재 v%s). 적용:  vpnshare update\033[0m\n' "$(cut -d' ' -f1 "$FLAG")" "$VERSION"
+  return 0
+}
+
 cmd_uninstall() {
   cmd_stop
+  launchctl bootout "gui/$(id -u)/$ULABEL" >/dev/null 2>&1
+  mv "$UPLIST" "$HOME/.Trash/" 2>/dev/null
   mkdir -p "$HOME/.Trash/vpnshare-removed.$$"
   mv "$PLIST" "$APP_DIR" "$HOME/.Trash/vpnshare-removed.$$/" 2>/dev/null
   mv "$HOME/.local/bin/vpnshare" "$HOME/.Trash/vpnshare-removed.$$/" 2>/dev/null
@@ -137,11 +200,15 @@ case "${1:-info}" in
   start)   cmd_start ;;
   stop)    cmd_stop ;;
   restart) cmd_start ;;
-  status)  if running; then echo "실행 중 (포트 $PORT)"; else echo "꺼져 있음"; fi ;;
-  info)    cmd_info ;;
-  doctor)  cmd_doctor ;;
+  status)  if running; then echo "실행 중 (포트 $PORT, v$VERSION)"; else echo "꺼져 있음 (v$VERSION)"; fi; update_banner ;;
+  info)    cmd_info; update_banner ;;
+  doctor)  cmd_doctor; echo "[버전]"; echo "  v$VERSION"; update_banner ;;
+  version) echo "v$VERSION" ;;
+  check)   cmd_check ;;
+  update)  cmd_update ;;
+  auto-check) cmd_auto_check ;;
   tailscale-fix) cmd_tailscale_fix ;;
   logs)    tail -n "${2:-50}" "$LOG" ;;
   uninstall) cmd_uninstall ;;
-  *) echo "사용법: vpnshare [info|start|stop|restart|status|doctor|tailscale-fix|logs|uninstall]" ;;
+  *) echo "사용법: vpnshare [info|start|stop|restart|status|doctor|check|update|version|tailscale-fix|logs|uninstall]" ;;
 esac

@@ -11,6 +11,9 @@ BIN_DIR="$HOME/.local/bin"
 LABEL="com.vpnshare.proxy"
 PLIST="$HOME/Library/LaunchAgents/$LABEL.plist"
 LOG="$HOME/Library/Logs/vpnshare.log"
+ULABEL="com.vpnshare.updatecheck"
+UPLIST="$HOME/Library/LaunchAgents/$ULABEL.plist"
+OLD_VER="${VPNSHARE_UPDATE_FROM:-}"
 
 say() { printf '\033[1m==> %s\033[0m\n' "$*"; }
 die() { printf '\033[31m오류: %s\033[0m\n' "$*" >&2; exit 1; }
@@ -28,12 +31,24 @@ fi
 # 2) 파일 내려받기
 say "파일 설치 중"
 mkdir -p "$APP_DIR" "$BIN_DIR" "$HOME/Library/LaunchAgents" "$HOME/Library/Logs"
-curl -fsSL "$REPO_RAW/proxy.py" -o "$APP_DIR/proxy.py.new" || die "proxy.py 다운로드 실패 (VPN 이 켜져 있는지 확인)"
-curl -fsSL "$REPO_RAW/vpnshare" -o "$BIN_DIR/vpnshare.new" || die "vpnshare 다운로드 실패"
-mv -f "$APP_DIR/proxy.py.new" "$APP_DIR/proxy.py"
-mv -f "$BIN_DIR/vpnshare.new" "$BIN_DIR/vpnshare"
+TMP="$(mktemp -d)"
+for f in VERSION install.sh proxy.py vpnshare; do
+  curl -fsSL "$REPO_RAW/$f" -o "$TMP/$f" || die "$f 다운로드 실패 (VPN 이 켜져 있는지 확인)"
+  [ -s "$TMP/$f" ] || die "$f 가 비어 있습니다."
+done
+bash -n "$TMP/vpnshare" || die "받은 vpnshare 파일이 손상됐습니다."
+"$PY" -c 'import sys; compile(open(sys.argv[1]).read(), "proxy.py", "exec")' "$TMP/proxy.py" || die "받은 proxy.py 파일이 손상됐습니다."
+# 설치된 내용의 지문. vpnshare 가 GitHub 과 비교해 업데이트를 감지하는 데 쓴다.
+cat "$TMP/VERSION" "$TMP/install.sh" "$TMP/proxy.py" "$TMP/vpnshare" | shasum -a 256 | cut -d' ' -f1 > "$TMP/installed.sha"
+NEW_VER="$(head -n1 "$TMP/VERSION")"
+mv -f "$TMP/proxy.py" "$APP_DIR/proxy.py"
+mv -f "$TMP/VERSION" "$APP_DIR/VERSION"
+mv -f "$TMP/installed.sha" "$APP_DIR/installed.sha"
+mv -f "$TMP/vpnshare" "$BIN_DIR/vpnshare"
 chmod +x "$BIN_DIR/vpnshare"
 echo "$PORT" > "$APP_DIR/port"
+echo "$REPO_RAW" > "$APP_DIR/repo_raw"
+: > "$APP_DIR/update-available"
 
 # 3) 로그인 시 자동 실행 (LaunchAgent)
 say "자동 실행 등록 중"
@@ -57,6 +72,25 @@ EOF
 launchctl bootout "gui/$(id -u)/$LABEL" >/dev/null 2>&1 || true
 launchctl bootstrap "gui/$(id -u)" "$PLIST" || die "서비스 등록 실패"
 
+# 3-1) 업데이트 자동 확인 (로그인 시 + 6시간마다). 알림만 하고, 적용은 vpnshare update 로 한다.
+cat > "$UPLIST" <<EOF
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>Label</key><string>$ULABEL</string>
+  <key>ProgramArguments</key>
+  <array><string>/bin/bash</string><string>$BIN_DIR/vpnshare</string><string>auto-check</string></array>
+  <key>RunAtLoad</key><true/>
+  <key>StartInterval</key><integer>21600</integer>
+  <key>StandardOutPath</key><string>$LOG</string>
+  <key>StandardErrorPath</key><string>$LOG</string>
+</dict>
+</plist>
+EOF
+launchctl bootout "gui/$(id -u)/$ULABEL" >/dev/null 2>&1 || true
+launchctl bootstrap "gui/$(id -u)" "$UPLIST" || echo "  ! 업데이트 자동 확인 등록 실패 (vpnshare check 로 수동 확인 가능)"
+
 # 4) PATH 등록
 case ":$PATH:" in
   *":$BIN_DIR:"*) ;;
@@ -77,5 +111,11 @@ sleep 2
 say "점검"
 "$BIN_DIR/vpnshare" doctor || true
 "$BIN_DIR/vpnshare" info
-echo "설치 완료. 새 터미널에서  vpnshare  명령을 쓸 수 있습니다. (지금 바로 쓰려면: $BIN_DIR/vpnshare)"
+if [ -n "$OLD_VER" ]; then
+  printf '\033[32m✔ 업데이트 완료: v%s → v%s\033[0m\n' "$OLD_VER" "$NEW_VER"
+  osascript -e "display notification \"v$OLD_VER → v$NEW_VER 업데이트 완료\" with title \"vpnshare\"" >/dev/null 2>&1 || true
+else
+  echo "설치 완료 (v$NEW_VER). 새 터미널에서  vpnshare  명령을 쓸 수 있습니다. (지금 바로 쓰려면: $BIN_DIR/vpnshare)"
+  echo "GitHub 저장소가 바뀌면 맥 알림으로 알려 줍니다. 적용은  vpnshare update"
+fi
 echo "맥에서 '들어오는 연결 허용' 창이 뜨면 [허용] 을 누르세요."
