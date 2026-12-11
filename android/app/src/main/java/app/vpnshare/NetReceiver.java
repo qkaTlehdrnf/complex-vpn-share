@@ -57,7 +57,7 @@ public class NetReceiver extends BroadcastReceiver {
 
 		final Context app = context.getApplicationContext();
 		final Store store = new Store(app);
-		if (!store.autoAsk() || store.macs().isEmpty() || State.get(app) != null) return;
+		if (!store.autoAsk() || store.macs().isEmpty() || State.live(app) != null) return;
 
 		final PendingResult pending = goAsync();
 		new Thread(new Runnable() {

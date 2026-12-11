@@ -2,6 +2,9 @@ package app.vpnshare;
 
 import android.content.Context;
 import android.content.Intent;
+import android.net.ConnectivityManager;
+import android.net.Network;
+import android.net.NetworkCapabilities;
 
 import org.json.JSONObject;
 
@@ -60,6 +63,28 @@ class State {
 		} catch (Exception e) {
 			return null;
 		}
+	}
+
+	/**
+	 * 실제로 연결 중일 때만 상태를 돌려준다.
+	 * 서비스가 비정상 종료돼 파일만 남은 경우(VPN 이 없는데 기록만 있음)에는 기록을 지우고 null.
+	 */
+	static State live(Context c) {
+		State s = get(c);
+		if (s == null) return null;
+		ConnectivityManager cm = (ConnectivityManager) c.getSystemService(Context.CONNECTIVITY_SERVICE);
+		if (cm != null) {
+			for (Network n : cm.getAllNetworks()) {
+				NetworkCapabilities caps = cm.getNetworkCapabilities(n);
+				if (caps != null && caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN)) return s;
+			}
+		}
+		if (System.currentTimeMillis() - file(c).lastModified() > 5000) {
+			//noinspection ResultOfMethodCallIgnored
+			file(c).delete();
+			return null;
+		}
+		return s;
 	}
 
 	private static void announce(Context c) {

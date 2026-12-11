@@ -226,7 +226,7 @@ public class MainActivity extends Activity {
 		if (id == null) return;
 		intent.removeExtra(EXTRA_CONNECT);
 		Peer m = store.find(id);
-		if (m != null && State.get(this) == null) {
+		if (m != null && State.live(this) == null) {
 			asked.add(id);
 			connect(m);
 		}
@@ -242,7 +242,7 @@ public class MainActivity extends Activity {
 			registerReceiver(stateReceiver, f);
 		}
 		refresh();
-		if (State.get(this) == null && !busy) scan();
+		if (State.live(this) == null && !busy) scan();
 	}
 
 	@Override
@@ -289,7 +289,7 @@ public class MainActivity extends Activity {
 	// ------------------------------------------------------------------ 상태 표시
 
 	private void refresh() {
-		final State s = State.get(this);
+		final State s = State.live(this);
 		if (s != null) {
 			statusTitle.setText("연결됨");
 			statusTitle.setTextColor(0xFF2E9E6B);
@@ -377,7 +377,7 @@ public class MainActivity extends Activity {
 
 	/** 등록돼 있고 인증까지 확인된 맥북이 있으면 연결할지 묻는다. 같은 맥북은 앱을 켠 동안 한 번만 묻는다. */
 	private void maybeAsk() {
-		if (!store.autoAsk() || busy || State.get(this) != null) return;
+		if (!store.autoAsk() || busy || State.live(this) != null) return;
 		for (Discovery.Found f : found) {
 			if (!verified.contains(f.macId) || asked.contains(f.macId)) continue;
 			final Peer m = store.find(f.macId);
@@ -400,7 +400,7 @@ public class MainActivity extends Activity {
 
 	private void renderList() {
 		listBox.removeAllViews();
-		boolean connected = State.get(this) != null;
+		boolean connected = State.live(this) != null;
 		Set<String> shown = new HashSet<>();
 		for (final Discovery.Found f : found) {
 			shown.add(f.macId);
@@ -664,7 +664,7 @@ public class MainActivity extends Activity {
 		ui.postDelayed(new Runnable() {
 			@Override
 			public void run() {
-				if (State.get(MainActivity.this) != null && vpnActive()) {
+				if (State.live(MainActivity.this) != null && vpnActive()) {
 					say("연결됐습니다.");
 				} else {
 					say("연결을 시작하지 못했습니다. 다시 시도해 주세요.");
